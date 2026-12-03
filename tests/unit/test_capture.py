@@ -3027,6 +3027,26 @@ def test_the_lock_is_free_again_when_the_capture_has_ended(
         assert held is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a file is made private another way there")
+def test_the_lock_is_one_empty_file_in_the_folder_of_the_record_for_the_user_alone(
+    tmp_path: Path,
+) -> None:
+    """The lock is a file of the home, and nothing more: empty, named capture.lock, under
+    the folder of the record, where the status is, and for the user alone as that folder is.
+    The documents name it so. It holds nothing a lock needs, so nothing in it could say what
+    was recorded."""
+    with capture.the_only_capture(tmp_path) as held:
+        assert held is True
+
+    watch = tmp_path / "watch"
+    lock = watch / "capture.lock"
+    assert [path.name for path in tmp_path.iterdir()] == ["watch"]
+    assert [path.name for path in watch.iterdir()] == ["capture.lock"]
+    assert stat.S_IMODE(watch.stat().st_mode) == 0o700
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+    assert lock.read_bytes() == b""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
 def test_when_the_system_has_no_lock_to_give_the_capture_records_as_it_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

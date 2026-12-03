@@ -311,6 +311,7 @@ def test_start_says_so_when_the_capture_says_nothing_in_time(
     )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
 def test_start_says_what_is_known_of_a_capture_that_holds_the_home_and_says_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -336,6 +337,7 @@ def test_start_says_what_is_known_of_a_capture_that_holds_the_home_and_says_noth
     assert "started by hand is still running" not in answer
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
 def test_start_takes_the_capture_s_word_over_a_lock_held_for_a_moment(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -383,6 +385,7 @@ def test_start_waits_for_the_capture_s_word_as_long_as_it_says(
     assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
 def test_the_seconds_said_are_the_one_constant(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The wait for the first word is named in one place, and every word said of it comes
     from there: the constant was defined twice, and the two could have drifted apart. The
@@ -448,8 +451,9 @@ def test_the_watcher_run_as_a_module_starts_the_capture(monkeypatch: pytest.Monk
     """
     asked: list[list[str]] = []
 
-    def main() -> int:
-        asked.append(sys.argv[1:])
+    def main(argv: list[str] | None = None) -> int:
+        # The signature of the real one: given nothing, it reads what the process was run with.
+        asked.append(list(sys.argv[1:] if argv is None else argv))
         return 3
 
     def refuse(*args: object, **kwargs: object) -> None:
