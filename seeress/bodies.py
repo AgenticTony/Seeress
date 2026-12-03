@@ -23,7 +23,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
@@ -383,8 +382,8 @@ def answers(address: str) -> bool:
     parts = urlsplit(address)
     if parts.hostname != "127.0.0.1" or parts.port is None:
         return False
-    # a proxy must never see loopback
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # a proxy must never see loopback, and no answer may send the ask elsewhere
+    opener = config.direct_opener()
     try:
         with opener.open(f"http://127.0.0.1:{parts.port}/json/version", timeout=1.0) as response:
             reported: object = json.loads(response.read()).get("webSocketDebuggerUrl")

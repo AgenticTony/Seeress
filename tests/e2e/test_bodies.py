@@ -8,7 +8,10 @@ browser and the daemon it started.
 Run them with:  uv run pytest -m e2e
 """
 
+import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -78,3 +81,61 @@ def test_the_personal_door_refuses_the_client_body(
 def test_the_marker_origin_is_not_a_real_site() -> None:
     """Stated where it is checked: the marker's origin can never resolve."""
     assert bodies.MARKER_URL == "http://seeress.invalid/"
+
+
+def test_the_door_s_check_is_not_answered_by_a_redirect() -> None:
+    """The whole way, on two servers of this machine: the one on the port answers with a
+    redirect to the other, which answers as a browser would, with the very address that was
+    asked about. Nothing is on the address, so the answer is False, and the other server is
+    not asked. No browser is started. With the redirect handler the library gives, the answer
+    was True (2026-12-03)."""
+    asked: list[str] = []
+    port_asked: list[int] = []
+    other_port: list[int] = []
+
+    class Other(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append("another port")
+            said = json.dumps(
+                {"webSocketDebuggerUrl": f"ws://127.0.0.1:{port_asked[0]}/devtools/browser/none"}
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    class Redirecting(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append("the port")
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{other_port[0]}/json/version")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    other = ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    other_port.append(other.server_address[1])
+    first = ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    port_asked.append(first.server_address[1])
+    threads = [
+        threading.Thread(target=server.serve_forever, daemon=True) for server in (other, first)
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        address = f"ws://127.0.0.1:{port_asked[0]}/devtools/browser/none"
+        assert bodies.answers(address) is False
+    finally:
+        for server in (first, other):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join(timeout=5)
+
+    assert asked == ["the port"]

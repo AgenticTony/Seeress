@@ -4,11 +4,15 @@ The browser tool is replaced by a fake. These tests prove the rules; the end-to-
 prove that the real browser answers the probe the way the rules assume.
 """
 
+import http.client
+import io
 import json
 import os
 import stat
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Collection
 from pathlib import Path
 
@@ -491,6 +495,66 @@ def test_the_nonce_file_is_not_readable_by_anyone_else(home: Path) -> None:
 
     assert stat.S_IMODE(body.nonce_file.stat().st_mode) == 0o600
     assert os.access(body.nonce_file, os.R_OK)
+
+
+def test_the_door_s_check_asks_this_machine_alone_and_follows_no_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """answers says True when a browser answers on the address with exactly that WebSocket
+    URL. The ask is made by the opener that asks this machine alone: a proxy would see it, and
+    an answer that sent the ask elsewhere was followed, so a server on the address that only
+    redirected, to another that answered as a browser does, was taken for the browser (tried
+    on 2026-12-03, on two servers of this machine). The ask itself is a double here: what is
+    held is what the opener does with such an answer."""
+    address = CLIENT_WS
+    said = json.dumps({"webSocketDebuggerUrl": address}).encode("utf-8")
+    built: list[tuple[urllib.request.OpenerDirector, tuple[urllib.request.BaseHandler, ...]]] = []
+    asked: list[tuple[str, float | None]] = []
+    build = urllib.request.build_opener
+
+    class Answered:
+        def read(self, size: int | None = -1) -> bytes:
+            return said
+
+        def __enter__(self) -> "Answered":
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            return None
+
+    def built_as_given(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+        opener = build(*handlers)
+        built.append((opener, handlers))
+        return opener
+
+    def opened(
+        self: urllib.request.OpenerDirector, url: str, timeout: float | None = None
+    ) -> Answered:
+        asked.append((url, timeout))
+        return Answered()
+
+    monkeypatch.setattr(urllib.request, "build_opener", built_as_given)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+
+    assert bodies.answers(address) is True
+    assert asked == [("http://127.0.0.1:41001/json/version", 1.0)]
+
+    ((opener, made_of),) = built
+    request = urllib.request.Request("http://127.0.0.1:41001/json/version")
+    request.timeout = 1.0  # set by the opener when it opens a request
+    elsewhere = http.client.HTTPMessage()
+    elsewhere["Location"] = "http://127.0.0.1:1/json/version"
+    with pytest.raises(urllib.error.HTTPError):
+        opener.error("http", request, io.BytesIO(b""), 302, "a redirect", elsewhere)
+    assert asked == [("http://127.0.0.1:41001/json/version", 1.0)]
+
+    # One opener, made of these two alone: one that names no proxy, one that follows no
+    # redirect. (build_opener leaves out its own of a kind when one is given.)
+    assert [type(handler) for handler in made_of] == [
+        urllib.request.ProxyHandler,
+        config.NoRedirect,
+    ]
+    assert vars(made_of[0]) == vars(urllib.request.ProxyHandler({}))
 
 
 # ------------------------------------------------- starting a browser ---
