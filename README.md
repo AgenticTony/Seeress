@@ -4,21 +4,24 @@ Local brains. Your browser. No credits, no cloud, no telemetry.
 
 **Status: a working prototype with foundations under it. Not production grade.** The
 agent loop, flows and the capture of what a person does in a page work. It ran
-beside the older logger for three days; since 2026-12-03 an agent of the system
-starts it (see "The capture"). Under them: a lock file, 1,655 unit and contract
-tests, 64 tests on a real browser, strict types, lint, three import contracts and
-a CI workflow. They pass on the machine this was built on
-(macOS, arm64). The first green run in CI after the search on steps was published, on GitHub's
-macOS runner, is
-[45851658608](https://github.com/AgenticTony/Seeress/actions/runs/45851658608): lint, types, three import contracts, 1,593 unit and contract
-tests, 59 on a real browser, and the egress check clean on every door.
+beside the older logger for three days; since 2026-12-03 the agent that
+`watch-start` installs starts it (see "The capture"). Under them: a lock file,
+1,687 unit and contract tests, 66 tests on a real browser, strict types,
+lint, three import contracts and a CI workflow. They pass on the machine this was
+built on (macOS, arm64). The first green run in CI after the search on steps was
+published, on GitHub's macOS runner, is
+[45851658608](https://github.com/AgenticTony/Seeress/actions/runs/45851658608):
+lint, types, three import contracts, 1,593 unit and contract tests, 59 on a real
+browser, and the egress check clean on every door.
 
 **Not verified.** The personal door's acceptance was last proven on a throwaway Chromium
 that stands where your Chrome does, not on your Chrome. The capture has recorded on one
 person's own Chrome. A copy, a cut and a paste are proven only by handing its listener
 the events: no real one has been made on a person's browser yet. And no capture started
-by the system has yet been let to read where Chrome publishes its address (see "The
-capture").
+by the system has recorded yet: on one machine the system does not let it read where
+Chrome publishes its address. A port in the settings is the way out that asks nothing of
+the system (see "The capture"). It was seen working in a process the file was refused
+to, and not yet in a capture the system started.
 
 **Verified end-to-end 2026-11-20**: nemotron (Ollama) drove a real browser task
 start-to-finish through the client (local-only) profile.
@@ -103,6 +106,7 @@ days = ["mon", "tue", "wed", "thu", "fri"]     # Monday to Friday when left out
 from = "08:00"                                 # 08:00 when left out
 to = "18:00"                                   # 18:00 when left out; "24:00" is the whole day
 keep_days = 30                                 # 30 when left out
+port = 9222                                    # off when left out; see "The capture"
 ```
 
 A file Seeress cannot understand stops it. No setting is ever skipped: an ignored one
@@ -110,7 +114,10 @@ could be the one that keeps client pages away from a cloud model. The same
 `client_domains` list names the sites the client door's browser may reach.
 
 `[capture]` is the schedule of the capture: outside it nothing is recorded, and a day of
-the record is deleted once it is more than `keep_days` days before today.
+the record is deleted once it is more than `keep_days` days before today. `port` is for a
+capture the system starts on macOS, which the system does not let read where Chrome
+publishes its address: the port Chrome listens on, and the capture asks the browser for
+its address there (see "The capture").
 
 ## Usage
 
@@ -219,11 +226,12 @@ seeress capture-forget --before 2026-11-01 --yes   # delete every day before tha
 ```
 
 With no address, `python -m seeress.capture` reads where Chrome publishes its own for this
-user. So Chrome's remote debugging has to be on, and a second connection to it may raise
-Chrome's approval sheet. It takes an address as its argument; `--home` names another home,
-and `--seconds N` stops it after N seconds. It exits 0 when it was stopped as it ran, and 1
-when it was down, refused, or had failed, at the end. On stderr it says how many events it
-wrote, and why the last capture ended.
+user. Where the system does not let it and the settings name a port, it asks the browser
+its address there instead. So Chrome's remote debugging has to be on, and a second
+connection to it may raise Chrome's approval sheet. It takes an address as its argument;
+`--home` names another home, and `--seconds N` stops it after N seconds. It exits 0 when
+it was stopped as it ran, and 1 when it was down, refused, or had failed, at the end. On
+stderr it says how many events it wrote, and why the last capture ended.
 
 Only one capture records for a home. A second waits until the first has ended, and records
 nothing until then.
@@ -232,10 +240,17 @@ nothing until then.
 whenever it ends. It answers with what the capture says of itself, and not with "running"
 because the file was loaded. On one machine (macOS 27.2.1, 2026-12-03) a capture the
 system started was not allowed to read where Chrome publishes its address, where one
-started from a terminal is. It is `refused` then, and `capture-status` names the two ways
-out. Letting the agent's Python in through the system's privacy settings has not been
-tried, and the grant is broad: it would let any script that interpreter runs read the
-whole disk. Started from a terminal, the capture needs no setting.
+started from a terminal is. It is `refused` then, and `capture-status` names the three
+ways out. The first asks nothing of the system: `port` under `[capture]`, the port Chrome
+listens on (the first line of the file where it publishes its address). The capture asks
+the browser there for its address, on this machine and through no proxy, and connects only
+to a browser's address of this machine on that port. Seen on 2026-12-03: a Chrome 158 that
+Seeress started gave on its port the address its file holds, and the capture, run as a
+process that was refused the file, recorded through it. Not seen yet: a capture the system
+started on a person's own Chrome. The second way is to let the agent's Python in through
+the system's privacy settings. It has not been tried, and the grant is broad: it would let
+any script that interpreter runs read the whole disk. The third is to start the capture
+from a terminal, which needs no setting.
 
 While both records exist, the mine reads both and `capture-review` shows both: a line for
 each day of the older logger too, with its events by kind, so that the two can be compared
@@ -388,6 +403,10 @@ uv run python tools/publish_public.py --push
   starts are made as every process makes them.
 - **In attach mode the capture cannot tell the agent's tabs from yours.** Every run of the
   browser tool is noted, and those minutes are left out of the mine.
+- **A port in the settings is trusted.** Where the capture asks the browser its address on
+  that port, any browser of this machine listening there is taken for the person's own.
+  The answer is used only when it is a browser's address of this machine on that port, so
+  nothing else is connected to.
 - **A page's own script can still make a submit or an input the browser marks as trusted**
   (`requestSubmit()`, and `execCommand('insertText')` on a focused field), and a script at
   the very top of a document can stop events before the capture hears any. The first two
