@@ -45,6 +45,10 @@
     {
       "if": { "properties": { "state": { "const": "refused" } }, "required": ["state"] },
       "then": { "properties": { "reason": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "failed" } }, "required": ["state"] },
+      "then": { "properties": { "reason": { "type": "string" } } }
     }
   ]
 }

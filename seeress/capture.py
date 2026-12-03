@@ -1026,9 +1026,9 @@ def _report(home: Path) -> dict[str, Any] | None:
     """What the status file says, or None when it is no report.
 
     A report holds every field of its kind, and its times are times. A capture that is
-    down, or refused, says why. Anything else, a file that cannot be read included, says
-    nothing. The shape is contracts/capture-status.schema.json; a contract test keeps this
-    reader and that schema in agreement.
+    down, refused or failed, says why. Anything else, a file that cannot be read included,
+    says nothing. The shape is contracts/capture-status.schema.json; a contract test keeps
+    this reader and that schema in agreement.
     """
     try:
         said = json.loads((home / "watch" / STATUS_FILE).read_text(encoding="utf-8"))
@@ -1055,7 +1055,7 @@ def _report(home: Path) -> dict[str, Any] | None:
             epoch(last)
     except (TypeError, ValueError):  # a time that is no time
         return None
-    if state in ("down", "refused") and reason is None:
+    if state in ("down", "refused", "failed") and reason is None:
         return None
     # JSON has one kind of number, and the schema takes a whole one written as a float. It
     # comes back as the integer it is, so that nothing downstream meets a float.

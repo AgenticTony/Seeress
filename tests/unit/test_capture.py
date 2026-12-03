@@ -1948,6 +1948,13 @@ def test_a_capture_that_is_refused_with_no_reason_is_no_report(tmp_path: Path) -
     assert report(tmp_path) == "Capture has never run here."
 
 
+def test_a_capture_that_has_failed_with_no_reason_is_no_report(tmp_path: Path) -> None:
+    """A failure without its reason is a state and nothing to do about it."""
+    said_to_be(tmp_path, "failed", None)
+
+    assert report(tmp_path) == "Capture has never run here."
+
+
 def test_whether_a_process_is_alive_is_asked_of_the_system() -> None:
     assert capture._alive(os.getpid())
     assert capture._alive(2**31 - 1) is False  # further than any system numbers its processes

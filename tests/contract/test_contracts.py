@@ -584,6 +584,7 @@ REFUSED_STATUSES = [
     pytest.param({**A_STATUS, "reason": 7}, id="a reason that is not text"),
     pytest.param({**A_STATUS, "state": "down", "reason": None}, id="down with no reason"),
     pytest.param({**A_STATUS, "state": "refused", "reason": None}, id="refused with no reason"),
+    pytest.param({**A_STATUS, "state": "failed", "reason": None}, id="failed with no reason"),
     pytest.param({**A_STATUS, "events": -1}, id="a negative count"),
     pytest.param({**A_STATUS, "events": True}, id="a count that is true"),
     pytest.param({**A_STATUS, "events": 12.5}, id="a count with a fraction"),
@@ -623,7 +624,7 @@ def test_the_schema_and_the_reader_agree_on_every_refused_status(
 
 def test_the_rule_between_two_fields_of_the_status_is_written_in_the_schema() -> None:
     """An instance shows only that the two agree on that instance. A capture that is down,
-    or refused, says why: the rule is in the schema, with if and then, once for each."""
+    refused or failed, says why: the rule is in the schema, with if and then, once for each."""
     rules = CAPTURE_STATUS["allOf"]
 
     assert rules == [
@@ -633,6 +634,10 @@ def test_the_rule_between_two_fields_of_the_status_is_written_in_the_schema() ->
         },
         {
             "if": {"properties": {"state": {"const": "refused"}}, "required": ["state"]},
+            "then": {"properties": {"reason": {"type": "string"}}},
+        },
+        {
+            "if": {"properties": {"state": {"const": "failed"}}, "required": ["state"]},
             "then": {"properties": {"reason": {"type": "string"}}},
         },
     ]
