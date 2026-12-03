@@ -3076,6 +3076,109 @@ def test_a_lock_that_cannot_be_asked_is_an_error_and_not_a_guess(tmp_path: Path)
         capture.without_the_lock(tmp_path)
 
 
+class AsTheOtherEnds(threading.Event):
+    """A stop that is set in the wait in which the other capture ends. The two come together
+    as they can: the agent is unloaded, which stops its capture, while one started by hand
+    is ending."""
+
+    def __init__(self, other: capture._Lock) -> None:
+        super().__init__()
+        self._other = other
+        self.waits = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        self._other.let_go()
+        self.set()
+        return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_capture_stopped_as_the_lock_came_free_ends_as_one_that_recorded_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stopped while it waited behind another, in the moment that one ended, the capture
+    holds the lock and has recorded nothing. Taken on into the loop, it ended by the report
+    of the other: failed when that one had written none, and nothing said it had been
+    stopped. It ends as a capture that recorded nothing does."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("a capture that was stopped must connect to nothing")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    other = capture._Lock(tmp_path)
+    assert other.take() is True
+    stop = AsTheOtherEnds(other)
+
+    assert capture.run(home=tmp_path, stop=stop) == 0
+
+    assert stop.waits == 1
+    assert capture._report(tmp_path) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_trial_that_waits_behind_another_ends_when_its_seconds_have_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seconds are for a trial, and a trial ends. Behind another capture they were not
+    looked at: the trial waited for that one, for hours if that one ran for hours. It ends
+    at the first look, without one wait."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("a trial that is over must connect to nothing")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    other = capture._Lock(tmp_path)
+    assert other.take() is True
+    stop = AfterTheOther(other, looks=2)
+
+    assert capture.run(home=tmp_path, seconds=0.0, stop=stop) == 0
+
+    assert stop.waits == 0
+    assert capture._report(tmp_path) is None
+
+
+class TheOtherEndsQuietly(threading.Event):
+    """A stop that is never set, for a trial. The one wait lasts a moment, longer than the
+    seconds of the trial, and the other capture ends in it."""
+
+    def __init__(self, other: capture._Lock) -> None:
+        super().__init__()
+        self._other = other
+        self.waits = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        time.sleep(0.1)
+        self._other.let_go()
+        return False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_trial_that_is_over_as_the_lock_came_free_ends_having_recorded_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seconds of a trial pass while the capture waits behind another, and that one ends
+    before the next look. The lock is the capture's and its time is over: nothing is
+    recorded, and it ends as one that recorded nothing, not by the report of the other."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("a trial that is over must connect to nothing")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    other = capture._Lock(tmp_path)
+    assert other.take() is True
+    stop = TheOtherEndsQuietly(other)
+
+    assert capture.run(home=tmp_path, seconds=0.02, stop=stop) == 0
+
+    assert stop.waits == 1
+    assert capture._report(tmp_path) is None
+
+
 def raises(error: Exception) -> Callable[[], str]:
     """A lookup of Chrome's address that raises an error of the kind given, each time."""
 

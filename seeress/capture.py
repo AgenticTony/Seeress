@@ -1630,7 +1630,11 @@ class _Lock:
 
 @contextlib.contextmanager
 def the_only_capture(
-    home: Path, *, stop: threading.Event | None = None, make: bool = True
+    home: Path,
+    *,
+    stop: threading.Event | None = None,
+    make: bool = True,
+    until: Callable[[], bool] | None = None,
 ) -> Iterator[bool]:
     """Whether the capture of this process is the only one for this home, for as long as
     the with lasts.
@@ -1644,18 +1648,25 @@ def the_only_capture(
     system would start it again every few seconds for as long as the other ran. Without a
     stop it does not wait: that is the question watch-start asks. Without make, the lock
     file is not made: that is the question the starter asks of a capture that takes no lock.
+    until says whether a trial is over, and is looked at while the capture waits as the loop
+    looks at it while the capture records: a trial ends behind another as it does alone.
 
     Yields True when this process holds the lock, and when the system has no lock to give
     (said in the log: it is not assured then that this is the only capture). Yields False
-    only when another capture held the lock and the stop was set.
+    when another capture held the lock and the stop was set or the trial was over, and when
+    either came in the moment the lock came free: the capture has recorded nothing.
 
     Raises OSError when the lock file cannot be opened, or made.
     """
     held = _Lock(home, make=make)
+
+    def ended() -> bool:
+        return (stop is not None and stop.is_set()) or (until is not None and until())
+
     waiting = False
     try:
         while not held.take():
-            if stop is None or stop.is_set():
+            if ended() or stop is None:
                 yield False
                 return
             if not waiting:
@@ -1671,6 +1682,11 @@ def the_only_capture(
                 " is the only capture",
                 _reason(held.unavailable),
             )
+        if ended():
+            # Stopped, or the trial over, in the moment the lock came free: the lock is held
+            # here and nothing was recorded.
+            yield False
+            return
         yield True
     finally:
         held.let_go()
@@ -1698,7 +1714,8 @@ def run(
     home when none is given.
 
     Only one capture records for a home. While another holds the lock of the home, this one
-    waits and records nothing, until that one has ended or the stop is set.
+    waits and records nothing, until that one has ended, the stop is set, or, in a trial,
+    seconds have passed.
 
     Returns the exit status: 0 when the capture was stopped as it ran, or stopped before it
     recorded anything because another capture held the lock, and 1 when it was down, refused
@@ -1715,7 +1732,7 @@ def run(
     def ended() -> bool:
         return stop.is_set() or (seconds is not None and time.monotonic() - began >= seconds)
 
-    with the_only_capture(home, stop=stop) as held:
+    with the_only_capture(home, stop=stop, until=ended) as held:
         if not held:
             return 0
         return _record(address, home=home, settings=settings, stop=stop, ended=ended)
