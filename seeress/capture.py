@@ -31,7 +31,9 @@ read where Chrome publishes it; failed, when the capture ended with an error, or
 file where Chrome publishes its address could be read and could not be; and stopped, when
 it was stopped. One that is down, refused or failed goes on trying. Only one capture
 records for a home: a second finds the lock of the home taken, records nothing, and waits
-for the first to end.
+for the first to end. A report outlives a capture that ended without writing stopped: status
+and the starter of the agent ask the system whether its process runs, and when it began, and
+a number that another process took since is not the capture's.
 
 Nothing here looks for a browser. The capture takes an address, and whose browser is behind
 it is for the caller to know. This module starts nothing on anyone's browser.
@@ -45,6 +47,7 @@ import logging
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -1095,16 +1098,112 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def status(home: Path | None = None, *, alive: Callable[[int], bool] = _alive) -> str:
+# How long to wait for the system to say when a process began. And how much later than the
+# report's writing a capture may seem to have begun: when a process began is said to the
+# second, so a capture seems to begin up to a second after it did, and the system takes a
+# moment to answer.
+PS_SECONDS = 5.0
+START_SLACK = 2.0
+
+
+def _ran_for(text: str) -> float | None:
+    """How long a process has run, in seconds, as the system wrote it: [[dd-]hh:]mm:ss. None
+    when it is not that."""
+    days, dash, clock = text.strip().partition("-")
+    if not dash:  # what came first is the clock: the days are said only when they are not zero
+        days, clock = "", days
+    parts = clock.split(":")
+    if not 1 <= len(parts) <= 3 or not all(part.isdigit() for part in parts):
+        return None
+    if dash and not days.isdigit():
+        return None
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return (int(days) * 86400 if dash else 0) + seconds
+
+
+def _began(pid: int) -> float | None:
+    """When the process of that number began, in seconds of the machine's clock, or None
+    when the system does not say: no process of that number, or nothing to ask it with.
+
+    The system is asked through ps, by how long the process has run. That is counted on the
+    wall clock, to the second, on macOS: the kernel dates a process when it makes it, keeps
+    the date through exec, and ps takes the time now less that (read in the sources of both,
+    2026-12-03). So the answer is no earlier than the truth, and less than a second later.
+    To be asked again before this runs anywhere else.
+    """
+    try:
+        said = subprocess.run(
+            ["ps", "-o", "etime=", "-p", str(pid)],  # noqa: S607 - on PATH, as launchctl is
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PS_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if said.returncode != 0:
+        return None
+    ran = _ran_for(said.stdout)
+    return None if ran is None else time.time() - ran
+
+
+def _written(home: Path) -> float | None:
+    """When the report under home was last written, in seconds of the machine's clock, or
+    None when that cannot be read."""
+    try:
+        return (home / "watch" / STATUS_FILE).stat().st_mtime
+    except OSError:
+        return None
+
+
+def _running(
+    said: Mapping[str, Any],
+    wrote: float | None,
+    alive: Callable[[int], bool],
+    began: Callable[[int], float | None],
+) -> bool:
+    """Whether the capture that wrote the report runs still.
+
+    Whether its process runs is asked of the system, and when it began (_began). A capture
+    began before it wrote its report, and writes it again while it runs; a process that took
+    the number since the capture ended began after the report was last written, and is not
+    the capture's. Taken for it, a report said the capture was recording when nothing was,
+    and the starter of the agent refused beside it, naming that process to stop.
+
+    What is not known is not held against the capture. With no word of when the report was
+    written, or of when the process began, a process that runs is the capture's, as it was
+    before the question was asked: the mistake that costs is made beside a capture that
+    records, not beside a report.
+    """
+    pid = said["pid"]
+    if not alive(pid):
+        return False
+    if wrote is None:
+        return True
+    start = began(pid)
+    return start is None or start <= wrote + START_SLACK
+
+
+def status(
+    home: Path | None = None,
+    *,
+    alive: Callable[[int], bool] = _alive,
+    began: Callable[[int], float | None] | None = None,
+) -> str:
     """What the capture says of itself under home, in a line for a person.
 
     With no report the capture has never run here. While its process lives, a capture that
     is recording says since when and how much, one that is down says since when and why, one
     that is refused says since when, why, and what there is to do about it, and one that has
     failed says since when, why, and that it tries again. Any other report, and any report
-    whose process is gone, says the capture is not running, and what it last said.
+    whose process is gone or whose number another process has taken since, says the capture
+    is not running, and what it last said. Whether a process is the capture's is _running's
+    to say; alive and began are each a question for a test to answer.
     """
-    return _line(_report(home if home is not None else config.seeress_home()), alive)
+    home = home if home is not None else config.seeress_home()
+    return _line(_report(home), alive, wrote=_written(home), began=began)
 
 
 def interpreter() -> str:
@@ -1122,13 +1221,20 @@ def interpreter() -> str:
     return os.path.realpath(sys.executable)
 
 
-def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
-    """A report in a line, as status says it."""
+def _line(
+    said: dict[str, Any] | None,
+    alive: Callable[[int], bool],
+    *,
+    wrote: float | None = None,
+    began: Callable[[int], float | None] | None = None,
+) -> str:
+    """A report in a line, as status says it. When nothing is said of when the report was
+    written, a process that runs is the capture's."""
     if said is None:
         return "Capture has never run here."
     state, since, reason = said["state"], said["since"], said["reason"]
     pid = said["pid"]
-    if alive(pid):
+    if _running(said, wrote, alive, began if began is not None else _began):
         if state == "connected":
             last = said["last_event"]
             count = f"{said['events']} event" + ("" if said["events"] == 1 else "s")
@@ -1175,7 +1281,12 @@ def reported_by(home: Path) -> int | None:
 RUNNING = ("connected", "down", "refused", "failed")
 
 
-def without_the_lock(home: Path, *, alive: Callable[[int], bool] = _alive) -> dict[str, Any] | None:
+def without_the_lock(
+    home: Path,
+    *,
+    alive: Callable[[int], bool] = _alive,
+    began: Callable[[int], float | None] | None = None,
+) -> dict[str, Any] | None:
     """The report of a capture that is running and holds no lock of this home, or None.
 
     A capture takes the lock of the home before it writes anything, and lets it go when it
@@ -1184,13 +1295,18 @@ def without_the_lock(home: Path, *, alive: Callable[[int], bool] = _alive) -> di
     write every event twice, so the starter of the agent refuses while this one runs. The
     question is asked of the lock file as it is: one there is none of is not made.
 
-    Whether the process is running is asked of the system, and a number that a process took
-    since the capture ended is taken for the capture's.
+    Whether the process is running is asked of the system, and when it began (_running): a
+    number that another process took since the capture ended began after the report was
+    written, and is not the capture's.
 
     Raises OSError when the lock file cannot be opened.
     """
     said = _report(home)
-    if said is None or said["state"] not in RUNNING or not alive(said["pid"]):
+    if (
+        said is None
+        or said["state"] not in RUNNING
+        or not _running(said, _written(home), alive, began if began is not None else _began)
+    ):
         return None
     with the_only_capture(home, make=False) as free:
         return said if free else None

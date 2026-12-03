@@ -39,6 +39,8 @@ pytestmark = pytest.mark.e2e
 TITLE = "A page whose title must never be written"
 QUERY = "a-query-that-must-never-be-written"
 TYPED = "Qx7-violet-orchid-9Z"
+# When this module was loaded: after the process that runs it began, before any of its tests.
+LOADED_AT = time.time()
 
 PAGE = f"""<!doctype html>
 <html><head><title>{TITLE}</title><meta charset="utf-8"></head>
@@ -1714,6 +1716,34 @@ def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_s
     assert "1 events written; 0 outside the schedule; 0 over the cap" in err
     assert "the address came from the port" in err and "PermissionError" in err
     assert "refused" not in err
+
+
+def test_when_a_process_began_is_asked_of_the_system(tmp_path: Path) -> None:
+    """No browser is started. The system is asked when a process began, and answers to the
+    second: this process began before its tests were loaded, and not a day before that. Of a
+    number that no process has, nothing is said. And the rule is asked end to end: a report
+    written by this process is the capture's while the system says the process began before
+    it, and no capture's once the report is made older than the process."""
+    began = capture._began(os.getpid())
+
+    assert began is not None
+    assert LOADED_AT - 86400 < began <= LOADED_AT + 1
+    assert capture._began(2**31 - 1) is None
+
+    capture.write_status(tmp_path, "connected", None, events=0, last_event=None)
+    said = capture._report(tmp_path)
+    assert said is not None
+    since = said["since"]
+    assert capture.status(tmp_path) == (
+        f"Capture is recording since {since} (pid {os.getpid()}): 0 events."
+    )
+
+    old = LOADED_AT - 400 * 86400
+    os.utime(tmp_path / "watch" / capture.STATUS_FILE, (old, old))
+
+    assert capture.status(tmp_path) == (
+        f"Capture is not running. It last reported connected at {since}."
+    )
 
 
 def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed() -> None:

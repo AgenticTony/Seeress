@@ -541,6 +541,38 @@ def test_start_changes_nothing_while_a_capture_that_holds_no_lock_is_running(
     assert answer == HOLDS_NO_LOCK.replace("connected since", f"{state} since")
 
 
+def test_start_goes_on_where_the_number_of_an_ended_capture_s_report_is_another_process_s(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture started by hand was stopped while refused, and its report says so still:
+    stopped is written only by one that was recording. Days later another process has its
+    number. Taken for a capture running on code from before the lock, the starter changed
+    nothing and named that process to stop, and nothing cleared it. The system says when that
+    process began: after the report was written, so it is no capture, and the starter goes
+    on."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
+    reason = "The file where Chrome publishes its address could not be read (PermissionError)"
+    capture.write_status(
+        config.seeress_home(), "refused", reason, events=0, last_event=None, now=WHEN
+    )
+    wrote = capture._written(config.seeress_home())
+    assert wrote is not None
+    monkeypatch.setattr(capture, "_began", lambda pid: wrote + 3600.0)
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)
+    assert answer == (
+        f"{NOW_STARTS}\n"
+        f"{NO_WORD} Capture is not running. It last reported refused at {SINCE}: {reason}.\n"
+        f"Its log: {config.seeress_home()}/watch/logger.log\n"
+        "stop -> seeress watch-stop"
+    )
+
+
 def test_start_changes_nothing_and_says_so_when_the_lock_cannot_be_asked(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

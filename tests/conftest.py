@@ -252,3 +252,9 @@ def nothing_leaves_the_test_process(
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+    # When the process of the capture's report began is asked of the system, which runs ps.
+    # Said for every test as "before there was any report": there the process of a report is
+    # taken for the capture's, as a test that says nothing of it needs. A test of a number
+    # that another process took since says when that one began itself.
+    monkeypatch.setattr("seeress.capture._began", lambda pid: 0.0)

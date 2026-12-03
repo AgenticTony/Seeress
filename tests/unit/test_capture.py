@@ -1972,6 +1972,31 @@ def test_on_windows_a_process_is_never_asked_by_a_signal(
         capture._alive(os.getpid())
 
 
+@pytest.mark.parametrize(
+    ("said", "seconds"),
+    [
+        ("00:00", 0),
+        ("5:00", 300),
+        ("  00:03  ", 3),
+        ("07:15:04", 7 * 3600 + 15 * 60 + 4),
+        ("01-08:21:17", 86400 + 8 * 3600 + 21 * 60 + 17),
+        ("1-05:00", 86400 + 300),
+    ],
+)
+def test_how_long_a_process_has_run_is_read_as_the_system_writes_it(
+    said: str, seconds: int
+) -> None:
+    """The system says how long a process has run, as [[dd-]hh:]mm:ss, and not when it began.
+    Seen on 2026-12-03: 00:00 for one begun a moment before, 07:15:04 for the capture started
+    that afternoon, 01-08:21:17 for the older logger, which began the day before."""
+    assert capture._ran_for(said) == seconds
+
+
+@pytest.mark.parametrize("said", ["", "  ", "abc", "1:2:3:4", "1::00", "x-05:00", "-5:00"])
+def test_what_is_no_time_a_process_has_run_is_not_read_as_one(said: str) -> None:
+    assert capture._ran_for(said) is None
+
+
 def test_nothing_is_said_before_the_capture_has_a_state(tmp_path: Path) -> None:
     capture.Status(tmp_path).flush()
 
@@ -3186,6 +3211,59 @@ def test_a_capture_whose_process_is_gone_is_not_named(tmp_path: Path) -> None:
     said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
 
     assert capture.without_the_lock(tmp_path, alive=lambda pid: False) is None
+
+
+def test_a_number_that_another_process_took_since_the_capture_ended_is_not_the_capture_s(
+    tmp_path: Path,
+) -> None:
+    """A capture that ends without writing stopped leaves what it last said: connected, when
+    it was killed hard; refused, down or failed, when it was stopped while it waited. In a
+    day or two another process has its number. That one was taken for the capture: the report
+    said the capture was recording when nothing was, and the starter of the agent refused
+    beside it, naming that process to stop, with nothing that would clear it.
+
+    The system is asked when the process began, and says it to the second. A capture began
+    before it wrote its report, and writes it again while it runs; a process that took the
+    number since began after the report was last written. A capture that wrote its report
+    within a second of beginning seems to have begun a moment after it: not too late."""
+    said = said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+    wrote = capture._written(tmp_path)
+    assert wrote is not None
+
+    def took_the_number(pid: int) -> float:
+        return wrote + 60.0
+
+    after = capture.status(tmp_path, began=took_the_number)
+    within_a_second = capture.status(tmp_path, began=lambda pid: wrote + 1.0)
+    before = capture.status(tmp_path, began=lambda pid: wrote - 60.0)
+
+    assert after == f"Capture is not running. It last reported connected at {TS}."
+    assert within_a_second == (
+        f"Capture is recording since {TS} (pid {os.getpid()}): 7 events, the last at {TS}."
+    )
+    assert before == within_a_second
+    assert capture.without_the_lock(tmp_path, began=took_the_number) is None
+    assert capture.without_the_lock(tmp_path, began=lambda pid: wrote - 60.0) == said
+
+
+def test_what_is_not_known_of_when_a_process_began_is_not_held_against_the_capture(
+    tmp_path: Path,
+) -> None:
+    """The system may not say when a process began, and the time of a report's writing may
+    not be read. Then a process that runs is the capture's, as it was before the question was
+    asked: the mistake that costs is made beside a capture that records, not beside a report."""
+
+    def unknown(pid: int) -> None:
+        return None
+
+    said = {"pid": os.getpid()}
+
+    assert capture._running(said, 1_000.0, lambda pid: True, unknown) is True
+    assert capture._running(said, None, lambda pid: True, lambda pid: 2_000.0) is True
+    assert capture._running(said, 1_000.0, lambda pid: False, lambda pid: 0.0) is False
+
+    refused = said_to_be(tmp_path, "refused", "The file could not be read (PermissionError)")
+    assert capture.without_the_lock(tmp_path, began=unknown) == refused
 
 
 def test_with_no_report_nothing_is_named_and_nothing_is_made(tmp_path: Path) -> None:
