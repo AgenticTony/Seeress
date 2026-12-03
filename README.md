@@ -74,7 +74,7 @@ The profile decides three things, and each is closed on its own:
 | Browser with no route out | `tests/e2e/test_route.py`, and the egress check, which asks for a page from an address that is not exempt and requires a refusal |
 | Nothing leaves the machine | `tools/egress_check.py`, a step in CI |
 | Only what an event holds leaves the record | `tests/unit/test_activity.py`, `tests/unit/test_capture.py`, `tests/contract/test_contracts.py` and 49 tests on a real browser in `tests/e2e/test_capture.py`: a site, a path without query or fragment, a tab, a second and an action. No title and no query reaches one |
-| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 46 of its 49 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's: see the known limits |
+| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 46 of its 49 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's, and a page a tab is sent to by a script is a line as any other: see the known limits |
 | The steps of a task: a model is told the kinds only, and nothing is remembered | `tests/unit/test_steps.py`, `tests/unit/test_mine.py` and 3 tests on a real browser in `tests/e2e/test_steps.py`: the prompt holds the kinds of the steps and no page or element, a proposal's file holds neither, and a copy-and-paste job between two tabs is found from three days |
 | The capture reaches its browser and nothing else | the egress check's third door: the capture asks no model, and no other machine |
 | No proxy between Seeress and the browser | Each DevTools connection names no proxy: `tests/unit/test_capture.py`, `tests/unit/test_watcher.py`, `tests/unit/test_bodies.py`. Tried on the library: with a proxy named, a loopback address goes to it by default |
@@ -174,6 +174,10 @@ seeress progress                  # what was proposed, compiled and run
 seeress proposal dismiss NAME
 ```
 
+The search for what recurs stops when it holds more than 2,000 sets of sites that come
+back together. A mine then refuses and says to mine fewer hours, as `--hours 168` does. A
+proposal that was kept is shown by `show` without its paths and steps, and says why.
+
 A task inside one site shows its steps:
 
 ```text
@@ -230,11 +234,14 @@ user. Where the system does not let it and the settings name a port, it asks the
 its address there instead. So Chrome's remote debugging has to be on, and a second
 connection to it may raise Chrome's approval sheet. It takes an address as its argument;
 `--home` names another home, and `--seconds N` stops it after N seconds. It exits 0 when
-it was stopped as it ran, and 1 when it was down, refused, or had failed, at the end. On
-stderr it says how many events it wrote, and why the last capture ended.
+it was stopped as it ran, and when it was stopped while it waited behind another
+capture, before it recorded anything; and 1 when it was down, refused, or had failed, at
+the end. On stderr it says how many events it wrote, and why the last capture ended.
 
 Only one capture records for a home. A second waits until the first has ended, and records
-nothing until then.
+nothing until then. A capture started on code from before there was a lock holds none, and
+`watch-start` refuses while one is running: nothing is changed, and it says which process
+to stop. Stop that capture first, then run `watch-start` again.
 
 `seeress watch-start` rewrites the agent, which starts the capture after a reboot and
 whenever it ends. It answers with what the capture says of itself, and not with "running"
@@ -254,10 +261,11 @@ from a terminal, which needs no setting.
 
 While both records exist, the mine reads both and `capture-review` shows both: a line for
 each day of the older logger too, with its events by kind, so that the two can be compared
-day by day before one replaces the other. The two count different things. A day of reading
-and navigating shows lines in the older logger's record and none in the capture's. What can
-be compared is whether, in the hours and on the sites the older logger shows, the capture
-holds interactions.
+day by day before one replaces the other. The two count different things. A navigation
+leaves a line in both. A day of reading only, going from tab to tab with no page changing,
+shows lines in the older logger's record and none in the capture's: it writes one for each
+look at a tab, and the capture none. What can be compared is whether, in the hours and on
+the sites the older logger shows, the capture holds lines.
 
 One line of the record, `~/.seeress/watch/activity-YYYYMMDD.jsonl`, holds the site, the
 path with no query and no fragment, the kind (`click`, `input`, `submit`, `select`,
@@ -290,7 +298,7 @@ What it does not do:
 - Attach to a browser that carries the marker of Seeress's own. The marker is a cookie,
   told by its name and its site together: a page may name a cookie of its own as the marker
   is named, and that is no marker.
-- Take what a script in the page did for a person's, with two exceptions named below.
+- Take what a script in the page did for a person's, with three named below.
 - Record which tab is in front. A line is written for a click, an input, a submit, a
   select, a copy, a cut or a paste inside a page, and one for each page a tab goes to:
   the site and the path, with no query and no fragment. The older logger also writes a
@@ -411,6 +419,12 @@ uv run python tools/publish_public.py --push
   (`requestSubmit()`, and `execCommand('insertText')` on a focused field), and a script at
   the very top of a document can stop events before the capture hears any. The first two
   are recorded as a person's; of the third nothing is heard.
+- **A page's own script can send its tab to another page**, by setting `location`, by
+  `history.pushState` for another path, or by a redirect. The capture does not ask what
+  started a navigation, and writes a line as for any page a tab goes to: the site and the
+  path. The line says a tab went to a page and not who sent it, so a page can put a path
+  of its own choosing in the record, as a link of its own can. A change of only the query
+  or the fragment leaves no line.
 - **Nothing bounds the size of one message from the browser.** A page that logs one very
   large line to its console makes the capture hold it in memory.
 - **Attach mode is for personal and consultant use.** Chrome and Edge have an administrator
