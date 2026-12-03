@@ -777,6 +777,17 @@ def test_no_hole_is_counted_after_the_last_event_when_now_is_near() -> None:
     assert miner.gaps(events, [], now=activity.epoch(at(TUESDAY, "15:20:00"))) == []
 
 
+def test_no_gap_runs_past_now_when_the_record_holds_a_moment_after_it() -> None:
+    """A clock set back can leave a moment in the record that is later than now. It is no
+    reason to count minutes that have not happened: the hole ends at now. Before, it ran to
+    that moment, and the minutes with no data came to more than the schedule holds."""
+    events = [visit("a", at(TUESDAY, "10:00:00")), visit("a", at(TUESDAY, "13:00:00"))]
+
+    found = miner.gaps(events, [], now=activity.epoch(at(TUESDAY, "12:00:00")))
+
+    assert found == [miner.Gap(at(TUESDAY, "10:00:01"), at(TUESDAY, "12:00:00"), 120, "silent")]
+
+
 def test_a_hole_no_longer_than_the_session_gap_is_none() -> None:
     events = [visit("a", at(TUESDAY, "10:00:00")), visit("a", at(TUESDAY, "10:30:00"))]
 

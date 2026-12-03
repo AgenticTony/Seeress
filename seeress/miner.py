@@ -663,11 +663,15 @@ def gaps(
     event, and ends with the second of the next. An outage ends with the second of the
     connected line, and the silence may resume there. An outage of no second is still
     returned, as a gap of 0 minutes, but it took no second from the silence around it.
+
+    A moment later than now is not read. A clock set back can leave one in the record, and
+    no hole runs past now: before, one ran to that moment, and the minutes with no data came
+    to more than the schedule holds.
     """
     down = sorted((outage for outage in outages if not outage.empty), key=lambda o: o.start)
     found = [_gap(outage.start, outage.end, "down") for outage in down]
     took = [outage for outage in down if outage.end > outage.start]
-    moments = sorted({when for when, _ in _placed(events)})
+    moments = sorted({when for when, _ in _placed(events) if when <= now})
     for start, end in zip(moments, [*moments[1:], now], strict=False):
         if end - start > gap:
             holes = _without_outages(Interval(start + 1, end), took)
