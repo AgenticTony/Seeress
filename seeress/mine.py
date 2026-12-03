@@ -144,11 +144,15 @@ def mine(
 
 
 def _nothing_found(home: Path, hours: float | None) -> str:
-    """Why nothing could be mined, and what to check."""
+    """Why nothing could be mined, and the one command that tells why."""
     when = "" if hours is None else f" in the last {hours:g} hours"
     return (
-        f"no activity is recorded under {home / 'watch'}{when}. Check two things: is the"
-        " activity logger running, and is remote debugging allowed in Chrome."
+        f"no activity is recorded under {home / 'watch'}{when}. Run seeress capture-status:"
+        " it says whether the capture records, and what to do when it does not. The record is"
+        " empty when nothing has started the capture (seeress watch-start does, and again"
+        " after a reboot), when Chrome's remote debugging is off, when the system will not let"
+        " a capture it started read where Chrome publishes its address, when the capture has"
+        " failed, or when it has only just begun."
     )
 
 

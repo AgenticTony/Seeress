@@ -7,6 +7,7 @@ read: whatever time the work needs comes in as `now`.
 
 import functools
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, timedelta
@@ -15,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from seeress import activity, brain, mine, miner, proposals
+from seeress import activity, brain, cli, mine, miner, proposals
 from seeress.errors import MiningError
 
 MONDAY, TUESDAY, WEDNESDAY, FRIDAY, SATURDAY = (
@@ -118,17 +119,33 @@ def names(sites: Sequence[str]) -> str:
 # ----------------------------------------------------------------- no record ---
 
 
-def test_nothing_recorded_is_an_error_that_names_the_folder_and_says_what_to_check(
+def test_nothing_recorded_is_an_error_that_names_the_folder_and_the_command_that_tells_why(
     tmp_path: Path,
 ) -> None:
+    """An empty record has more causes than two, and one command tells them apart: it is
+    named, with what it says, and every command named is one the command line has. Until
+    2026-12-03 the error said "is the activity logger running, and is remote debugging allowed
+    in Chrome": the older logger's two, and neither is the refusal of the address file, which
+    is what keeps a capture the system started from recording on one machine."""
     with pytest.raises(MiningError) as caught:
         mine.mine(tmp_path, ask=None, now=0.0)
 
     reason = str(caught.value)
 
     assert str(tmp_path / "watch") in reason
-    assert "activity logger" in reason
-    assert "remote debugging" in reason
+    assert "seeress capture-status" in reason
+    assert "seeress watch-start" in reason
+    for named in re.findall(r"seeress ([a-z-]+)", reason):
+        assert named in cli.COMMANDS
+    assert "activity logger" not in reason
+    for cause in (
+        "nothing has started the capture",
+        "remote debugging",
+        "publishes its address",
+        "has failed",
+        "only just begun",
+    ):
+        assert cause in reason
 
 
 def test_nothing_in_the_last_hours_is_the_same_error(tmp_path: Path) -> None:
