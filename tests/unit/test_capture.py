@@ -11,6 +11,7 @@ starts.
 
 import asyncio
 import contextlib
+import errno
 import gc
 import json
 import logging
@@ -1596,6 +1597,92 @@ def test_a_capture_that_is_down_says_since_when_and_why(tmp_path: Path) -> None:
     )
 
 
+def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: Path) -> None:
+    """Refused is a state of its own, and not down: what there is to do about it is not what
+    there is to do about down."""
+    said_to_be(
+        tmp_path,
+        "refused",
+        "The file where Chrome publishes its address could not be read (PermissionError)",
+    )
+
+    line = report(tmp_path)
+
+    assert line == (
+        f"Capture is refused since {TS}: The file where Chrome publishes its address could not"
+        " be read (PermissionError). A capture the system starts is not allowed Chrome's"
+        " folder. Letting its Python in has not been tried on this machine: System Settings,"
+        " Privacy & Security, Full Disk Access, add"
+        f" {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+    )
+    assert "remote debugging" not in line
+
+
+def test_who_wrote_the_report_is_named_or_no_one(tmp_path: Path) -> None:
+    assert capture.reported_by(tmp_path) is None
+
+    said_to_be(tmp_path, "stopped", None)
+
+    assert capture.reported_by(tmp_path) == os.getpid()
+
+
+def test_the_first_word_of_a_capture_other_than_the_one_before_is_waited_for(
+    tmp_path: Path,
+) -> None:
+    """The agent starts the capture and answers before it has said anything. What is waited
+    for is a report from a process other than the one whose report was there, so that the
+    old report is not read as the new capture's word."""
+    said_to_be(tmp_path, "stopped", None, events=4, last_event=TS)
+    before = capture.reported_by(tmp_path)
+    waits: list[float] = []
+    new = {
+        "pid": 4242,
+        "state": "connected",
+        "reason": None,
+        "since": TS,
+        "events": 1,
+        "last_event": TS,
+    }
+
+    def the_new_capture_writes(seconds: float) -> None:
+        waits.append(seconds)
+        path = tmp_path / "watch" / "capture-status.json"
+        path.write_text(json.dumps(new) + "\n", encoding="utf-8")
+
+    said = capture.first_word(
+        tmp_path, before, pause=the_new_capture_writes, alive=alive_to_be(os.getpid(), 4242)
+    )
+
+    assert waits == [capture.FIRST_WORD_POLL]
+    assert said == f"Capture is recording since {TS} (pid 4242): 1 event, the last at {TS}."
+
+
+def test_when_no_new_capture_has_written_in_time_no_word_is_given(tmp_path: Path) -> None:
+    """A capture that cannot write its report, or that the system never started, says
+    nothing. That is not "running", and it is not waited for past its time."""
+    said_to_be(tmp_path, "stopped", None, events=4, last_event=TS)
+    clock = [0.0]
+
+    def passes(seconds: float) -> None:
+        clock[0] += seconds
+
+    said = capture.first_word(
+        tmp_path, os.getpid(), now=lambda: clock[0], pause=passes, alive=alive_only_this_process
+    )
+
+    assert (
+        capture.FIRST_WORD_SECONDS
+        <= clock[0]
+        < capture.FIRST_WORD_SECONDS + 2 * (capture.FIRST_WORD_POLL)
+    )
+    assert said is None
+
+
+def alive_to_be(*pids: int) -> Callable[[int], bool]:
+    """Whether a process is running, as the test says it is: these are, and no other."""
+    return lambda pid: pid in pids
+
+
 def test_a_status_that_tells_no_time_is_no_report(tmp_path: Path) -> None:
     watch = tmp_path / "watch"
     watch.mkdir()
@@ -1689,6 +1776,13 @@ def test_a_capture_that_is_down_whose_process_is_gone_says_why_it_went(tmp_path:
 
 def test_a_capture_that_is_down_with_no_reason_is_no_report(tmp_path: Path) -> None:
     said_to_be(tmp_path, "down", None)
+
+    assert report(tmp_path) == "Capture has never run here."
+
+
+def test_a_capture_that_is_refused_with_no_reason_is_no_report(tmp_path: Path) -> None:
+    """A refusal without its reason is a state and nothing to do about it."""
+    said_to_be(tmp_path, "refused", None)
 
     assert report(tmp_path) == "Capture has never run here."
 
@@ -2437,26 +2531,20 @@ def test_with_no_address_given_the_logger_reads_it_where_chrome_publishes_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The lookup the personal door uses, and no other: where Chrome publishes the address
-    for this user. The stand-in notes the door it was asked for."""
+    for this user."""
     standing = Standing()
     asked: list[str | None] = []
-    doors: list[str] = []
 
     def connect(address: str | None, **options: object) -> Standing:
         asked.append(address)
         return standing
 
-    def published(door: str) -> dict[str, str]:
-        doors.append(door)
-        return {"BU_CDP_WS": "ws://127.0.0.1:9/published"}
-
     monkeypatch.setattr(capture, "connect", connect)
-    monkeypatch.setattr(config, "browser_env", published)
+    monkeypatch.setattr(config, "chrome_address", lambda: "ws://127.0.0.1:9/published")
 
     assert capture.run(home=tmp_path, seconds=0.1) == 0
 
     assert asked == ["ws://127.0.0.1:9/published"]
-    assert doors == ["personal"]
 
 
 def test_when_chrome_publishes_no_address_the_logger_connects_to_nothing_and_says_so(
@@ -2471,7 +2559,7 @@ def test_when_chrome_publishes_no_address_the_logger_connects_to_nothing_and_say
         raise AssertionError("nothing must be connected to")
 
     monkeypatch.setattr(capture, "connect", connect)
-    monkeypatch.setattr(config, "browser_env", lambda profile: {})
+    monkeypatch.setattr(config, "chrome_address", no_file())
 
     assert capture.run(home=tmp_path, seconds=0.1) == 1
 
@@ -2479,6 +2567,184 @@ def test_when_chrome_publishes_no_address_the_logger_connects_to_nothing_and_say
     said = capture.status(tmp_path)
     assert said.startswith("Capture is down since ")
     assert "publishes no address" in said
+
+
+def test_when_macos_refuses_the_file_the_logger_connects_to_nothing_and_says_what_to_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Since the update of 2026-12-02 macOS lets no process it started read the file in
+    Chrome's folder, and tells no one. For a day the reason said Chrome published no address,
+    and the one hint pointed at remote debugging, which was not what was wrong."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("nothing must be connected to")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+
+    assert capture.run(home=tmp_path, stop=Clock(stop_after_waits=1)) == 1
+
+    said = capture._report(tmp_path)
+    assert said is not None
+    assert said["state"] == "refused"
+    assert said["reason"] == (
+        "The file where Chrome publishes its address could not be read (PermissionError)"
+    )
+    assert capture.status(tmp_path, alive=alive_only_this_process) == (
+        f"Capture is refused since {said['since']}: {said['reason']}."
+        " A capture the system starts is not allowed Chrome's folder. Letting its Python in"
+        " has not been tried on this machine: System Settings, Privacy & Security, Full Disk"
+        f" Access, add {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+    )
+
+
+def ended() -> threading.Event:
+    """A stop that is set before the logger begins, so that a test of it waits for nothing."""
+    stop = threading.Event()
+    stop.set()
+    return stop
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_second_capture_on_one_home_records_nothing_and_leaves_the_first_s_report_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two captures on one home would write every event twice, and each would overwrite the
+    other's report. The swap can make that state: the agent's capture starts while one
+    started by hand still runs. The lock is held here as the first capture holds it, and the
+    second is stopped at once, as the system stops it when the agent is unloaded."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("the second capture must connect to nothing")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    first = said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+
+    with capture.the_only_capture(tmp_path) as held:
+        assert held is True
+
+        assert capture.run(home=tmp_path, stop=ended()) == 0
+
+    assert capture._report(tmp_path) == first
+
+
+class AfterTheOther(threading.Event):
+    """A stop with a script for the waits the capture meets when it starts behind
+    another: `looks` in which the other capture goes on recording, then the one in which
+    it ends, and the one after that stops this capture. Nothing is waited for in truth."""
+
+    def __init__(self, other: capture._Lock, looks: int = 0) -> None:
+        super().__init__()
+        self._other = other
+        self._looks = looks
+        self.waits = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        if self.waits > self._looks + 1:
+            self.set()
+        elif self.waits > self._looks:
+            self._other.let_go()
+        return self.is_set()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_capture_that_starts_behind_another_records_once_that_one_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The agent's capture starts while one started by hand still runs. It records nothing
+    until that one ends, and then it records. It does not end instead: the system would
+    start it again every few seconds for as long as the other ran, and the log would say so
+    each time. Here the other runs on through one more look, as one started by hand would
+    for hours."""
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    caplog.set_level(logging.INFO, logger="seeress.capture")
+    other = capture._Lock(tmp_path)
+    assert other.take() is True
+    said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+    stop = AfterTheOther(other, looks=1)
+
+    assert capture.run(home=tmp_path, stop=stop) == 1
+
+    assert stop.waits == 3
+    said = capture._report(tmp_path)
+    assert said is not None and said["state"] == "refused"
+    # Said once, at the first look, and not again with every look while the other runs.
+    assert [
+        record.getMessage() for record in caplog.records if "another capture" in record.getMessage()
+    ] == ["another capture already records for this home: this one waits until it has ended"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_whether_another_capture_holds_the_lock_is_answered_at_once(tmp_path: Path) -> None:
+    """watch-start asks this when the capture it started has said nothing. Held means
+    another capture is recording. Free means the new one is gone."""
+    with capture.the_only_capture(tmp_path) as first:
+        assert first is True
+
+        with capture.the_only_capture(tmp_path) as free:
+            assert free is False
+
+    with capture.the_only_capture(tmp_path) as again:
+        assert again is True
+
+
+def test_the_lock_is_free_again_when_the_capture_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture started after another ended records. The lock goes with the process that
+    held it, however that one ended, so a file left behind stops nothing."""
+    monkeypatch.setattr(config, "chrome_address", no_file())
+
+    assert capture.run(home=tmp_path, stop=Clock(stop_after_waits=1)) == 1
+
+    with capture.the_only_capture(tmp_path) as held:
+        assert held is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_when_the_system_has_no_lock_to_give_the_capture_records_as_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A disk that cannot lock a file would have stopped the capture for good, for a guard
+    it never needed. It is said in the log, and not hidden."""
+    import fcntl
+
+    def none_to_give(fd: int, how: int) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported on socket")
+
+    monkeypatch.setattr(fcntl, "flock", none_to_give)
+    caplog.set_level(logging.ERROR, logger="seeress.capture")
+
+    with capture.the_only_capture(tmp_path) as held:
+        assert held is True
+
+    assert [record.getMessage() for record in caplog.records] == [
+        "the lock of the capture could not be taken: OSError: [Errno 45] Operation not"
+        " supported on socket. It is not assured that this is the only capture"
+    ]
+
+
+def raises(error: Exception) -> Callable[[], str]:
+    """A lookup of Chrome's address that raises an error of the kind given, each time."""
+
+    def lookup() -> str:
+        raise type(error)(*error.args)
+
+    return lookup
+
+
+def no_file() -> Callable[[], str]:
+    """Chrome's address as it is when Chrome publishes no file: it is not running, or has
+    remote debugging off."""
+    return raises(FileNotFoundError(errno.ENOENT, "No such file or directory"))
+
+
+def refused_file() -> Callable[[], str]:
+    """Chrome's address as it is when macOS will not let this process read the file, as it
+    does not let one it started (2026-12-03)."""
+    return raises(PermissionError(errno.EPERM, "Operation not permitted"))
 
 
 class Refused:
@@ -2806,7 +3072,7 @@ def test_the_entry_point_exits_one_and_says_why_when_the_status_cannot_be_writte
         raise OSError("No space left on device")
 
     monkeypatch.setattr(capture, "connect", connect)
-    monkeypatch.setattr(config, "browser_env", lambda profile: {})
+    monkeypatch.setattr(config, "chrome_address", no_file())
     monkeypatch.setattr(capture, "write_status", no_space)
     caplog.set_level(logging.ERROR, logger="seeress.capture")
 

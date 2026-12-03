@@ -161,20 +161,37 @@ def is_loopback(url: str) -> bool:
     return address.is_loopback
 
 
+def chrome_address() -> str:
+    """The address Chrome publishes for the DevTools of this user's own Chrome.
+
+    Chrome hides DevTools behind a per-client approval sheet, and publishes the live address
+    in DevToolsActivePort under this user's home: the port on the first line and the path on
+    the second.
+
+    Raises what reading the file raises, because the two ways of finding nothing are not the
+    same to the user. FileNotFoundError: Chrome publishes no file, because it is not running
+    or has remote debugging off. PermissionError: the file is there and the system will not
+    let this process read it, as macOS does not let one it started.
+    """
+    port, _, ws_path = (Path.home() / CHROME_PORT_FILE).read_text().strip().partition("\n")
+    return f"ws://127.0.0.1:{port.strip()}{ws_path.strip()}"
+
+
 def browser_env(profile: str) -> dict[str, str]:
     """The browser address for a door that attaches to a browser it did not start.
 
-    personal: the user's own Chrome. Chrome hides DevTools behind a per-client approval
-    sheet but publishes its live WebSocket address in DevToolsActivePort; read it and pass
-    it to the browser tool explicitly.
+    personal: the user's own Chrome, at the address it publishes; read it and pass it to the
+    browser tool explicitly. When it cannot be read, for either reason, the door is given no
+    address: the browser tool finds a browser of its own, or none. It is never given one
+    that was made up.
     """
     if PROFILES[profile].browser != "chrome":
         return {}
     try:
-        port, _, ws_path = (Path.home() / CHROME_PORT_FILE).read_text().strip().partition("\n")
+        address = chrome_address()
     except OSError:
-        return {}  # Chrome is not running, or publishes nothing
-    return {"BU_CDP_WS": f"ws://127.0.0.1:{port.strip()}{ws_path.strip()}"}
+        return {}  # Chrome is not running, publishes nothing, or is not this process's to read
+    return {"BU_CDP_WS": address}
 
 
 def load_settings(home: Path | None = None) -> Settings:

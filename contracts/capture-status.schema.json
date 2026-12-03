@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "seeress://contracts/capture-status",
   "title": "Capture status",
-  "description": "What the capture says of itself, in one file under the Seeress home, for the command that tells a person whether the capture is recording. write_status in seeress/capture.py writes it whole, replacing what was there, and _report there reads it back. It holds the process, the state, the reason if the capture is down, since when the state is what it is, how many events were written and when the last was. It holds no page content, and nothing of any event but the time of the last one.",
+  "description": "What the capture says of itself, in one file under the Seeress home, for the command that tells a person whether the capture is recording. write_status in seeress/capture.py writes it whole, replacing what was there, and _report there reads it back. It holds the process, the state, the reason if the capture is down or refused, since when the state is what it is, how many events were written and when the last was. It holds no page content, and nothing of any event but the time of the last one.",
   "type": "object",
   "required": ["pid", "state", "reason", "since", "events", "last_event"],
   "properties": {
@@ -13,11 +13,11 @@
     },
     "state": {
       "type": "string",
-      "description": "connected, stopped, down or failed: what the capture writes of itself. The command says recording for connected. A reader that meets a state it does not know shows it as it is"
+      "description": "connected, stopped, down, refused or failed: what the capture writes of itself. The command says recording for connected. Down is when Chrome publishes no address; refused is when the system will not let the capture read where Chrome publishes it. A reader that meets a state it does not know shows it as it is"
     },
     "reason": {
       "type": ["string", "null"],
-      "description": "Why the capture is down, or why it failed. Nothing when it is neither"
+      "description": "Why the capture is down, why it is refused, or why it failed. Nothing when it is none of the three"
     },
     "since": {
       "type": "string",
@@ -40,6 +40,10 @@
   "allOf": [
     {
       "if": { "properties": { "state": { "const": "down" } }, "required": ["state"] },
+      "then": { "properties": { "reason": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "refused" } }, "required": ["state"] },
       "then": { "properties": { "reason": { "type": "string" } } }
     }
   ]

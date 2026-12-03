@@ -1,18 +1,23 @@
-"""Characterisation of seeress.watcher as it behaved at the prototype-0.1 tag.
+"""seeress.watcher: the agent that starts the capture, and the older analysis.
 
-The logger is a spike, to be replaced. Until then these tests protect the behaviour
-its measurement depends on.
+The older logger was a spike at the prototype-0.1 tag, and is replaced by the capture at
+the swap. What remains of it is characterised here, and the agent that now starts the
+capture is tested as the swap makes it.
 """
 
 import asyncio
 import json
+import os
+import runpy
 import subprocess
+import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
 
-from seeress import brain, watcher
+from seeress import activity, brain, capture, config, watcher
 from tests.conftest import Patcher
 
 AGENT_DIR = Path("Library/LaunchAgents")
@@ -163,24 +168,223 @@ def record_launchctl(monkeypatch: pytest.MonkeyPatch, commands: list[list[str]])
     monkeypatch.setattr(subprocess, "run", fake_run)
 
 
-def test_start_writes_the_agent_and_loads_it(
-    home: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
+SINCE = "2026-12-03T18:00:00"
+BEFORE = "2026-12-03T17:00:00"
+WHEN = activity.epoch(SINCE)
+RECORDING = f"Capture is recording since {SINCE} (pid {os.getpid()}): 0 events."
+NOW_STARTS = (
+    "The agent ai.seeress.spike-watch now starts the capture. It starts again after a reboot,"
+    " and whenever it ends."
+)
+BY_HAND = (
+    "A capture started by hand is still running. The agent's capture waits for it to end and"
+    " records nothing until then; to hand over now, stop that one. What it says of itself:"
+)
+THE_AGENT = (["launchctl", "unload", "{plist}"], ["launchctl", "load", "{plist}"])
+NO_WORD = "No word from the capture in 0 seconds."
+
+
+def the_agent(plist: Path) -> list[list[str]]:
+    return [[step.format(plist=plist) for step in command] for command in THE_AGENT]
+
+
+def written_by(home: Path, pid: int) -> None:
+    """The report under home, as the process of that number wrote it."""
+    path = home / "watch" / capture.STATUS_FILE
+    report = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**report, "pid": pid}) + "\n", encoding="utf-8")
+
+
+def load_starts_a_capture(
+    monkeypatch: pytest.MonkeyPatch, commands: list[list[str]], home: Path
 ) -> None:
+    """launchctl as the swap makes it. Loading starts the capture, a process of its own that
+    writes its first report at once. The report is written from here, so it is read as the
+    report of a process that is running."""
+
+    def run(args: list[str], **kwargs: object) -> Done:
+        commands.append(args)
+        if args[1] == "load":
+            capture.write_status(home, "connected", None, events=0, last_event=None, now=WHEN)
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def test_start_makes_the_agent_start_the_capture_and_prints_its_first_word(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Since the swap the agent starts the capture, and not the older logger. It said
+    "running" as soon as launchctl had loaded the file: loaded on 2026-11-25, its logger ran
+    on from 2026-12-02 and recorded nothing. Now what is printed is what the capture says of
+    itself, from a process other than the one whose report was there."""
     commands: list[list[str]] = []
-    record_launchctl(monkeypatch, commands)
+    load_starts_a_capture(monkeypatch, commands, config.seeress_home())
+    capture.write_status(
+        config.seeress_home(), "stopped", None, events=4, last_event=SINCE, now=WHEN - 3600
+    )
+    written_by(config.seeress_home(), 777)  # the capture before, long gone
 
     answer = watcher.start()
 
     plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
     text = plist.read_text()
-    assert "<string>-m</string><string>seeress.watcher</string>" in text
+    assert "<string>-m</string><string>seeress.capture</string>" in text
+    assert f"<string>--home</string><string>{config.seeress_home()}</string>" in text
+    assert "seeress.watcher" not in text
+    assert f"<string>{config.seeress_home()}/watch/logger.log</string>" in text
     assert "<key>KeepAlive</key><true/>" in text
-    assert str(watch_dir / "logger.log") in text
-    assert commands == [
-        ["launchctl", "unload", str(plist)],
-        ["launchctl", "load", str(plist)],
-    ]
-    assert answer.startswith("watcher running (LaunchAgent ai.seeress.spike-watch")
+    assert commands == the_agent(plist)
+    assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
+
+
+def test_start_says_so_when_the_capture_says_nothing_in_time(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture that cannot write its report, or that the system never started, says
+    nothing. That is not "running"."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)
+    assert answer == (
+        f"{NOW_STARTS}\n"
+        f"{NO_WORD} Capture has never run here.\n"
+        f"Its log: {config.seeress_home()}/watch/logger.log\n"
+        "stop -> seeress watch-stop"
+    )
+
+
+def test_start_says_when_a_capture_started_by_hand_is_still_running(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The swap can be made while the capture started by hand still runs. The agent's
+    capture then records nothing and says nothing, and takes over when that one ends. To
+    say "running" there would leave two captures, and every event twice."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    capture.write_status(
+        config.seeress_home(), "connected", None, events=0, last_event=None, now=WHEN
+    )
+
+    with capture.the_only_capture(config.seeress_home()):
+        answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)
+    assert answer == f"{NOW_STARTS}\n{BY_HAND}\n{RECORDING}\nstop -> seeress watch-stop"
+
+
+def test_start_takes_the_capture_s_word_over_a_lock_held_for_a_moment(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The capture takes the lock and then writes its report. Between the two the lock is
+    held and there is no word. The word is looked for once more before "started by hand" is
+    said."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    words = iter([None, RECORDING])
+
+    def first_word(*args: object, **kwargs: object) -> str | None:
+        return next(words)
+
+    monkeypatch.setattr(capture, "first_word", first_word)
+
+    with capture.the_only_capture(config.seeress_home()):
+        answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)
+    assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
+
+
+def test_start_waits_for_the_capture_s_word_as_long_as_it_says(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The capture is another process, and takes a moment to start. The wait for its first
+    report is the one named. It is not cut short because a test finds no wait convenient."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    asked: list[float] = []
+
+    def first_word(
+        home: Path, before: int | None, *, seconds: float, **kwargs: object
+    ) -> str | None:
+        asked.append(seconds)
+        return RECORDING
+
+    monkeypatch.setattr(capture, "first_word", first_word)
+
+    answer = watcher.start()
+
+    assert asked == [watcher.FIRST_WORD_SECONDS] == [capture.FIRST_WORD_SECONDS]
+    assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
+
+
+def test_start_does_not_take_the_report_of_the_capture_before_for_the_new_one_s_word(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The system loaded the agent, and no capture started or it ended at once. The report
+    that is there is the one from before. Said as the new capture's word, it would read as
+    an answer from a capture that is running, and only "not running" would hint at it."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    capture.write_status(
+        config.seeress_home(), "stopped", None, events=4, last_event=SINCE, now=WHEN - 3600
+    )
+    written_by(config.seeress_home(), 777)
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)
+    assert answer == (
+        f"{NOW_STARTS}\n"
+        f"{NO_WORD} Capture is not running. It last reported stopped at {BEFORE}.\n"
+        f"Its log: {config.seeress_home()}/watch/logger.log\n"
+        "stop -> seeress watch-stop"
+    )
+
+
+def test_the_watcher_run_as_a_module_starts_the_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`python -m seeress.watcher` is what the agent installed on 2026-11-25 names. Run
+    after the swap, it has to start the capture: a restart of that agent would bring the
+    older logger back.
+
+    The module is run from its source again, so a patch on the module as it was imported
+    does not reach it: while the block named the older logger, this test started it, on
+    2026-12-03. It reached nothing, because a unit test starts no process, and it did not
+    end for thirty seconds. Now the first process it reaches for ends the test at once.
+    """
+    asked: list[list[str]] = []
+
+    def main() -> int:
+        asked.append(sys.argv[1:])
+        return 3
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        # Nothing in the older logger's loop catches this one, where it swallows an
+        # Exception and waits for the limit of the test.
+        raise SystemExit("the older logger's loop was started, and reached for a process")
+
+    monkeypatch.setattr(capture, "main", main)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(sys, "argv", ["seeress.watcher", "--home", "/nowhere", "--seconds", "1"])
+
+    with pytest.raises(SystemExit) as ended, warnings.catch_warnings():
+        # The module is imported already, and runpy says so.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        runpy.run_module("seeress.watcher", run_name="__main__")
+
+    assert ended.value.code == 3
+    assert asked == [["--home", "/nowhere", "--seconds", "1"]]
 
 
 def test_a_failed_load_is_reported(

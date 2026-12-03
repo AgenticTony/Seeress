@@ -25,7 +25,10 @@ a tab went to passes the same gate.
 The record is kept for a number of days and no longer: retention deletes the files of
 the capture whose day is past them, and touches no other file. And the capture says of
 itself, in one file, whether it is recording and since when, or why it is not: status
-reads that file.
+reads that file. Why it is not is one of three: down, when Chrome publishes no address;
+refused, when the system will not let this process read where Chrome publishes it; failed,
+when the browser went away. Only one capture records for a home: a second finds the lock
+of the home taken, records nothing, and waits for the first to end.
 
 Nothing here looks for a browser. The capture takes an address, and whose browser is behind
 it is for the caller to know. This module starts nothing on anyone's browser.
@@ -43,7 +46,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -977,9 +980,9 @@ def _report(home: Path) -> dict[str, Any] | None:
     """What the status file says, or None when it is no report.
 
     A report holds every field of its kind, and its times are times. A capture that is
-    down says why. Anything else, a file that cannot be read included, says nothing. The
-    shape is contracts/capture-status.schema.json; a contract test keeps this reader and
-    that schema in agreement.
+    down, or refused, says why. Anything else, a file that cannot be read included, says
+    nothing. The shape is contracts/capture-status.schema.json; a contract test keeps this
+    reader and that schema in agreement.
     """
     try:
         said = json.loads((home / "watch" / STATUS_FILE).read_text(encoding="utf-8"))
@@ -1006,7 +1009,7 @@ def _report(home: Path) -> dict[str, Any] | None:
             epoch(last)
     except (TypeError, ValueError):  # a time that is no time
         return None
-    if state == "down" and reason is None:
+    if state in ("down", "refused") and reason is None:
         return None
     # JSON has one kind of number, and the schema takes a whole one written as a float. It
     # comes back as the integer it is, so that nothing downstream meets a float.
@@ -1050,11 +1053,16 @@ def status(home: Path | None = None, *, alive: Callable[[int], bool] = _alive) -
     """What the capture says of itself under home, in a line for a person.
 
     With no report the capture has never run here. While its process lives, a capture that
-    is recording says since when and how much, and one that is down says since when and
-    why. Any other report, and any report whose process is gone, says the capture is not
-    running, and what it last said.
+    is recording says since when and how much, one that is down says since when and why, and
+    one that is refused says since when, why, and what there is to do about it. Any other
+    report, and any report whose process is gone, says the capture is not running, and what
+    it last said.
     """
-    said = _report(home if home is not None else config.seeress_home())
+    return _line(_report(home if home is not None else config.seeress_home()), alive)
+
+
+def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
+    """A report in a line, as status says it."""
     if said is None:
         return "Capture has never run here."
     state, since, reason = said["state"], said["since"], said["reason"]
@@ -1071,10 +1079,60 @@ def status(home: Path | None = None, *, alive: Callable[[int], bool] = _alive) -
                 f"Capture is down since {since}: {reason}."
                 " Is remote debugging on in Chrome? chrome://inspect/#remote-debugging"
             )
+        if state == "refused":
+            # The second way has not been tried on this machine at the time of writing. It
+            # is said as it is: a fix promised and not kept costs more than one named.
+            return (
+                f"Capture is refused since {since}: {reason}. A capture the system starts is"
+                " not allowed Chrome's folder. Letting its Python in has not been tried on"
+                " this machine: System Settings, Privacy & Security, Full Disk Access, add"
+                f" {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+            )
     last = f"It last reported {state} at {since}"
     if reason is not None:
         last += f": {reason}"
     return f"Capture is not running. {last}."
+
+
+def reported_by(home: Path) -> int | None:
+    """The process that wrote the capture's report under home, or None when there is none."""
+    said = _report(home)
+    return None if said is None else said["pid"]
+
+
+# How long the agent's starter waits for the first report of the capture it started, and how
+# often it looks. A capture writes its first report as soon as it holds the lock of the home.
+FIRST_WORD_SECONDS = 10.0
+FIRST_WORD_POLL = 0.2
+
+
+def first_word(
+    home: Path,
+    before: int | None,
+    *,
+    seconds: float = FIRST_WORD_SECONDS,
+    pause: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.monotonic,
+    alive: Callable[[int], bool] = _alive,
+) -> str | None:
+    """What the capture says of itself under home once a process other than before has
+    written there, or None when none has in seconds.
+
+    The agent that starts the capture answers at once, and the capture it started is another
+    process: for a moment its report is still the one from before, of a capture that has
+    ended. So a report is the new capture's word only when a process other than before wrote
+    it. A capture that waits behind another writes nothing, and one that cannot write its
+    report, or that the system never started, writes nothing: None is the answer for all
+    three, and what was last written is left for the caller to read.
+    """
+    began = now()
+    while True:
+        said = _report(home)
+        if said is not None and said["pid"] != before:
+            return _line(said, alive)
+        if now() - began >= seconds:
+            return None
+        pause(FIRST_WORD_POLL)
 
 
 class Status:
@@ -1442,8 +1500,12 @@ class Recorder:
 # ------------------------------------------------------------------- the logger ---
 
 # How long the logger waits before it tries the browser again, when the connection ended
-# or the browser publishes no address.
+# or the browser publishes no address. And how long a capture that found another recording
+# for this home waits before it looks again.
 RETRY_SECONDS = 5.0
+
+# The file the lock of the capture is taken on, under home/watch.
+LOCK_FILE = "capture.lock"
 
 # How often the logger looks whether the capture is still running.
 POLL_SECONDS = 0.1
@@ -1460,6 +1522,91 @@ ENDING_SIGNALS = tuple(
 )
 
 
+class _Lock:
+    """The lock of the system on one file under home, held for as long as it is open.
+
+    take() says whether this process holds it. The lock goes with the process that holds it,
+    however that one ended, so a file left behind stops nothing. Where the system has no
+    lock to give, take() is True as well and `unavailable` says why: the capture then
+    records as it did before there was a lock. On Windows there is none to take.
+
+    Raises OSError when the file cannot be made.
+    """
+
+    def __init__(self, home: Path) -> None:
+        self.unavailable: OSError | None = None
+        self._opened: int | None = os.open(
+            activity.private_folder(home / "watch") / LOCK_FILE,
+            os.O_RDWR | os.O_CREAT,
+            activity.PRIVATE_FILE,
+        )
+
+    def take(self) -> bool:
+        if self._opened is None or self.unavailable is not None or sys.platform == "win32":
+            return True
+        import fcntl  # not on Windows, where this module is imported all the same
+
+        try:
+            fcntl.flock(self._opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False  # another capture holds it
+        except OSError as error:
+            self.unavailable = error
+        return True
+
+    def let_go(self) -> None:
+        """Close the file, which lets the lock go. Asked a second time, it is nothing."""
+        if self._opened is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._opened)
+            self._opened = None
+
+
+@contextlib.contextmanager
+def the_only_capture(home: Path, *, stop: threading.Event | None = None) -> Iterator[bool]:
+    """Whether the capture of this process is the only one for this home, for as long as
+    the with lasts.
+
+    Two captures on one home would write every event twice, and each would overwrite the
+    other's report. So the capture takes the lock of the system on home/watch/capture.lock.
+
+    While another capture holds the lock, one that has a stop waits and records nothing
+    until that one has ended: the capture started by hand can still be running when the
+    agent's begins, and the agent's takes over without a hand. It does not end instead: the
+    system would start it again every few seconds for as long as the other ran. Without a
+    stop it does not wait: that is the question watch-start asks.
+
+    Yields True when this process holds the lock, and when the system has no lock to give
+    (said in the log: it is not assured then that this is the only capture). Yields False
+    only when another capture held the lock and the stop was set.
+
+    Raises OSError when the lock file cannot be made.
+    """
+    held = _Lock(home)
+    waiting = False
+    try:
+        while not held.take():
+            if stop is None or stop.is_set():
+                yield False
+                return
+            if not waiting:
+                logger.info(
+                    "another capture already records for this home: this one waits until it"
+                    " has ended"
+                )
+                waiting = True
+            stop.wait(RETRY_SECONDS)
+        if held.unavailable is not None:
+            logger.error(
+                "the lock of the capture could not be taken: %s. It is not assured that this"
+                " is the only capture",
+                _reason(held.unavailable),
+            )
+        yield True
+    finally:
+        held.let_go()
+
+
 def run(
     address: str | None = None,
     *,
@@ -1471,36 +1618,70 @@ def run(
     again whenever the connection ends, until it is stopped or seconds have passed.
 
     address is the browser's DevTools address. Left out, it is read where Chrome publishes
-    it for this user, as the spike logger read it: when nothing is published, because Chrome
-    is not running or remote debugging is off, nothing is connected to. The schedule and
-    the days kept come from the settings under home, which is the Seeress home when none is
-    given.
+    it for this user. When Chrome publishes no file, because it is not running or remote
+    debugging is off, the capture is down and nothing is connected to. When the system will
+    not let this process read that file, as macOS does not let one it started, the capture
+    is refused: a state of its own, because what there is to do about it is not the same.
+    The schedule and the days kept come from the settings under home, which is the Seeress
+    home when none is given.
 
-    Returns the exit status: 0 when the capture was stopped as it ran, and 1 when it was
-    down, or had failed, when it stopped. Says on stderr what it wrote and what the status
-    holds. Nothing is written to stdout.
+    Only one capture records for a home. While another holds the lock of the home, this one
+    waits and records nothing, until that one has ended or the stop is set.
+
+    Returns the exit status: 0 when the capture was stopped as it ran, or stopped before it
+    recorded anything because another capture held the lock, and 1 when it was down, refused
+    or had failed when it stopped. Says on stderr what it wrote and what the status holds.
+    Nothing is written to stdout.
 
     Raises ConfigError when the settings cannot be read.
     """
     home = home if home is not None else config.seeress_home()
     settings = config.load_settings(home)
-    told = Status(home)
-    gate = Gate(home, schedule=settings.capture.schedule, status=told)
     stop = stop if stop is not None else threading.Event()
     began = time.monotonic()
-    last_error: BaseException | None = None
-    last_reason: str | None = None
 
     def ended() -> bool:
         return stop.is_set() or (seconds is not None and time.monotonic() - began >= seconds)
+
+    with the_only_capture(home, stop=stop) as held:
+        if not held:
+            return 0
+        return _record(address, home=home, settings=settings, stop=stop, ended=ended)
+
+
+def _record(
+    address: str | None,
+    *,
+    home: Path,
+    settings: config.Settings,
+    stop: threading.Event,
+    ended: Callable[[], bool],
+) -> int:
+    """The loop of the capture, for a process that holds the lock of the home. Returns the
+    exit status, as run says of it."""
+    told = Status(home)
+    gate = Gate(home, schedule=settings.capture.schedule, status=told)
+    last_error: BaseException | None = None
+    last_reason: str | None = None
 
     def keep() -> None:
         retention(home, settings.capture.keep_days)
 
     while not ended():
-        where = address if address is not None else config.browser_env("personal").get("BU_CDP_WS")
-        if where is None:
+        try:
+            where = address if address is not None else config.chrome_address()
+        except FileNotFoundError:
             told.state("down", "Chrome publishes no address for this user")
+        except OSError as refused:
+            # The file is there, and this process may not read it. Since the update of
+            # 2026-12-02 this is what a capture the system started meets, and for a day it
+            # was said as Chrome publishing no address, with the one hint pointing at remote
+            # debugging: which was not what was wrong.
+            told.state(
+                "refused",
+                "The file where Chrome publishes its address could not be read"
+                f" ({type(refused).__name__})",
+            )
         else:
             recorder = Recorder(where, gate, keep=keep, status=told)
             recorder.start()
@@ -1519,8 +1700,8 @@ def run(
                     last_reason = reason
         if ended():
             break
-        # The browser is away, or went away, or refused: the status says which. Wait, then
-        # try again, for as long as the logger runs.
+        # The browser is away, or went away, or refused, or its address could not be read:
+        # the status says which. Wait, then try again, for as long as the logger runs.
         stop.wait(RETRY_SECONDS)
 
     report = _report(home)

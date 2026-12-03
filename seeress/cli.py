@@ -31,7 +31,7 @@ COMMANDS_HELP = """Seeress: your personal browser agent.
   seeress flows                           list saved flows
   seeress schedule <flow> [--daily HH:MM | --every N]
   seeress reload                          restart the browser tool's daemon for a door
-  seeress watch-start | watch-stop        the activity logger
+  seeress watch-start | watch-stop        start or stop the agent that starts the capture
   seeress watch-analyze [--hours N] [--no-llm]
   seeress mine [--hours N] [--no-llm]     what repeats in the record, as proposals
   seeress proposal show NAME              the evidence, and what the model thinks the task is

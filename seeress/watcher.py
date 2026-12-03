@@ -1,19 +1,22 @@
-"""Seeress watcher — the activity logger (a spike).
+"""Seeress watcher: the agent that starts the capture, and the older logger's analysis.
 
-Records real-Chrome tab events (CDP browser WebSocket via DevToolsActivePort)
-plus the focus stream (AppleScript active-tab probe) to
-~/.seeress/watch/spike-YYYYMMDD.jsonl. Everything stays on this machine.
+The capture is seeress.capture. The agent here starts it, and starts it again after a
+reboot and whenever it ends:
 
-  seeress watch-start                    install + load LaunchAgent
-                                      (survives reboots and Chrome restarts)
-  seeress watch-stop                     unload the logger
+  seeress watch-start                    write the agent and load it. It answers with what
+                                         the capture then says of itself
+  seeress watch-stop                     unload the agent
   seeress watch-analyze [--hours N] [--no-llm]
-                                      mine the log: per-domain time, repeated
-                                      visit sequences, flow proposals from the
-                                      local brain (nemotron — nothing leaves)
+                                         the older analysis of the spike files: per-domain
+                                         time, repeated visit sequences, flow proposals from
+                                         the local model
 
-The logger is deliberately dumb: append events, never interpret. All mining
-happens in analyze(), offline, on your own file.
+Run as a module (`python -m seeress.watcher`), it starts the capture: that is what the
+agent installed on 2026-11-25 names, and a restart of it must not bring the older logger
+back. The older logger's loop is still in this file, with its tests, until it is taken out.
+
+Everything stays on this machine. Nothing here is interpreted as it is recorded: all
+mining happens in analyze(), offline, on your own file.
 """
 
 import asyncio
@@ -21,9 +24,12 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from . import activity, capture, config
 
 WATCH_DIR = Path.home() / ".seeress" / "watch"
 PORT_FILE = Path.home() / "Library/Application Support/Google/Chrome/DevToolsActivePort"
@@ -179,34 +185,78 @@ def logger_main(seconds: float | None = None):
 
 # ---------------------------------------------------------------- control ---
 
+# How long watch-start waits for the first report of the capture it started.
+FIRST_WORD_SECONDS = 10.0
+
+NOW_STARTS = (
+    "The agent ai.seeress.spike-watch now starts the capture. It starts again after a reboot,"
+    " and whenever it ends."
+)
+BY_HAND = (
+    "A capture started by hand is still running. The agent's capture waits for it to end and"
+    " records nothing until then; to hand over now, stop that one. What it says of itself:"
+)
+STOP = "stop -> seeress watch-stop"
+
 
 def start() -> str:
+    """Write the agent and load it. Returns what to tell the person.
+
+    The agent runs the capture, and not the older logger. It is unloaded first, so a capture
+    of the agent's that is running ends here and is started again on the new file. What is
+    answered is what the capture then says of itself. Before, "running" was said as soon as
+    launchctl had loaded the file: loaded on 2026-11-25, its logger recorded nothing from
+    2026-12-02 on, and nothing said so.
+    """
+    home = config.seeress_home()
+    before = capture.reported_by(home)
     plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
     plist.parent.mkdir(parents=True, exist_ok=True)
-    WATCH_DIR.mkdir(parents=True, exist_ok=True)
+    watch = activity.private_folder(home / "watch")
     py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".venv", "bin", "python3"))
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>{LABEL}</string>
   <key>ProgramArguments</key><array>
-    <string>{py}</string><string>-m</string><string>seeress.watcher</string>
+    <string>{py}</string><string>-m</string><string>seeress.capture</string>
+    <string>--home</string><string>{home}</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>{WATCH_DIR}/logger.log</string>
-  <key>StandardErrorPath</key><string>{WATCH_DIR}/logger.log</string>
+  <key>StandardOutPath</key><string>{watch}/logger.log</string>
+  <key>StandardErrorPath</key><string>{watch}/logger.log</string>
 </dict></plist>
 """
     subprocess.run(["launchctl", "unload", str(plist)], capture_output=True)
     plist.write_text(content)
-    r = subprocess.run(["launchctl", "load", str(plist)], capture_output=True, text=True)
-    if r.returncode != 0:
-        return f"launchctl load failed: {r.stderr.strip()}"
+    loaded = subprocess.run(["launchctl", "load", str(plist)], capture_output=True, text=True)
+    if loaded.returncode != 0:
+        return f"launchctl load failed: {loaded.stderr.strip()}"
+    return "\n".join([NOW_STARTS, _the_capture_says(home, before), STOP])
+
+
+def _the_capture_says(home: Path, before: int | None) -> str:
+    """The first report of the capture the agent started, in a line. Or why there is none.
+
+    A capture that waits behind one started by hand writes nothing, and so does one that is
+    gone. The lock of the home tells them apart: the one that waits leaves it to the other,
+    and the one that is gone holds nothing.
+    """
+    word = capture.first_word(home, before, seconds=FIRST_WORD_SECONDS)
+    if word is not None:
+        return word
+    with capture.the_only_capture(home) as free:
+        if not free:
+            # The capture takes the lock and then writes its report. Between the two the lock
+            # is held and there is no word: looked for once more before "by hand" is said.
+            word = capture.first_word(home, before, seconds=0.0)
+            if word is not None:
+                return word
+            return f"{BY_HAND}\n{capture.status(home)}"
     return (
-        f"watcher running (LaunchAgent {LABEL}, survives reboot + Chrome restart).\n"
-        f"log  -> {WATCH_DIR}/spike-*.jsonl\n"
-        f"stop -> seeress watch-stop"
+        f"No word from the capture in {FIRST_WORD_SECONDS:g} seconds. {capture.status(home)}\n"
+        f"Its log: {home / 'watch' / 'logger.log'}"
     )
 
 
@@ -398,4 +448,6 @@ def analyze(hours: float | None = None, no_llm: bool = False) -> str:
 
 
 if __name__ == "__main__":
-    logger_main()
+    # What the agent installed on 2026-11-25 names. Run after the swap, it starts the
+    # capture: a restart of that agent must not bring the older logger back.
+    sys.exit(capture.main())

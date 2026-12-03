@@ -4,6 +4,7 @@ A settings file Seeress cannot understand is an error, never a silent fallback: 
 ignored setting could be the one that keeps client pages away from a cloud model.
 """
 
+import errno
 import os
 import sys
 import time
@@ -213,6 +214,54 @@ def test_client_env_is_empty_even_when_chrome_is_running(home: Path) -> None:
     port_file.write_text("9333\n/devtools/browser/abc-def\n")
 
     assert config.browser_env("client") == {}
+
+
+def refused_by_macos(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+    """Every read of a file raises an error of the kind given, as macOS refused a process it
+    started the file in Chrome's folder, on 2026-12-03."""
+
+    def read_text(self: Path, *args: object, **kwargs: object) -> str:
+        raise type(error)(*error.args)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_chrome_s_address_is_read_where_chrome_publishes_it(home: Path) -> None:
+    """The port is the first line, the path the second. A space left beside either is not
+    part of the address."""
+    port_file = home / PORT_FILE
+    port_file.parent.mkdir(parents=True)
+    port_file.write_text("9333 \n /devtools/browser/abc-def\n")
+
+    assert config.chrome_address() == "ws://127.0.0.1:9333/devtools/browser/abc-def"
+
+
+def test_chrome_s_address_raises_what_the_file_does_when_chrome_publishes_no_file(
+    home: Path,
+) -> None:
+    """Chrome is not running, or has remote debugging off. The error is left for the caller
+    to tell from a refusal: the two have different fixes."""
+    with pytest.raises(FileNotFoundError):
+        config.chrome_address()
+
+
+def test_chrome_s_address_raises_the_refusal_when_macos_refuses_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused_by_macos(monkeypatch, PermissionError(errno.EPERM, "Operation not permitted"))
+
+    with pytest.raises(PermissionError):
+        config.chrome_address()
+
+
+def test_personal_env_is_empty_when_macos_refuses_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The browser tool finds a browser of its own, or none. It is never given an address
+    that was made up."""
+    refused_by_macos(monkeypatch, PermissionError(errno.EPERM, "Operation not permitted"))
+
+    assert config.browser_env("personal") == {}
 
 
 # ------------------------------------------------------- capture settings ---
