@@ -31,7 +31,7 @@ from .activity import (
 )
 from .brain import chat, endpoint_for, message
 from .config import load_settings, seeress_home
-from .errors import MiningError
+from .errors import MiningError, SearchStopped
 from .miner import Ask, Candidate, Gap, Session, name_of, once
 from .proposals import (
     APPROVED,
@@ -357,6 +357,12 @@ NO_EVIDENCE = (
     " the record is not."
 )
 
+# What show says when the record holds too much to be searched for it.
+TOO_MUCH_RECORD = (
+    "  Too much is recorded to search it for the paths and steps of one proposal. seeress"
+    " mine --hours 168 reads the last week only."
+)
+
 
 def _home(home: Path | None) -> Path:
     """The Seeress home: the one given, or the one the settings name."""
@@ -371,25 +377,35 @@ def show(name: str, home: Path | None = None) -> str:
     the record, which is kept for a number of days. So its evidence is read from the record
     again, as a mine would find it now. When the record holds none, the proposal says so and
     says the rest.
+
+    The proposal is asked for first, so that a name none has is refused before the record
+    is read. A record too large to be searched, which a mine refuses, is no reason to
+    refuse a proposal kept for good: it is shown without its evidence, and says why.
     """
     home = _home(home)
-    found = _evidence(home, name)
-    lines = _proposal_lines(remembered(home, name), found, home=home)
+    kept = remembered(home, name)
+    said = NO_EVIDENCE
+    try:
+        found = _evidence(home, name)
+    except SearchStopped:
+        # The search for what recurs was stopped, and show has no hours to mine fewer of.
+        found, said = None, TOO_MUCH_RECORD
+    lines = _proposal_lines(kept, found, home=home)
     if found is None:
-        lines.insert(_NAME_SITES_AND_SEEN, NO_EVIDENCE)
+        lines.insert(_NAME_SITES_AND_SEEN, said)
     return "\n".join(lines) + "\n"
 
 
-def _evidence(home: Path, name: str, *, now: float | None = None) -> Candidate | None:
+def _evidence(home: Path, name: str) -> Candidate | None:
     """The candidate a proposal was made from, found in the record under home as a mine
     finds it now, or None when the record no longer holds it.
 
     No model is asked and no proposal is remembered. All the record is read, and what
     recurs is looked for by name among all of it: a candidate left out of the list of a
-    mine is found here as well as one in it.
+    mine is found here as well as one in it. Raises SearchStopped when the search for
+    what recurs was stopped.
     """
-    moment = time.time() if now is None else now
-    *_, sittings = _read(home, None, moment)
+    *_, sittings = _read(home, None, time.time())
     return next((found for found in _candidates(sittings) if name_of(found) == name), None)
 
 

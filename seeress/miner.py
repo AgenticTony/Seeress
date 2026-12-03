@@ -26,7 +26,7 @@ from seeress.activity import (
 )  # re-exported: the miner's schedule
 from seeress.activity import TS_FORMAT, Event, Interval, epoch
 from seeress.activity import Schedule as Schedule  # re-exported
-from seeress.errors import MiningError
+from seeress.errors import SearchStopped
 from seeress.proposals import Proposal, name_for
 
 # The hole in the record that may pass between two events of one sitting, in seconds.
@@ -572,7 +572,7 @@ def clusters(
                 largest.append((whole, sitters))
         level = following
         if len(seen) > considered_at_most:
-            raise MiningError(
+            raise SearchStopped(
                 f"too many sets of sites come back together in this record: the search held"
                 f" more than {considered_at_most}, and was stopped. Mine fewer hours:"
                 " seeress mine --hours 168"

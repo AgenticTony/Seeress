@@ -44,3 +44,8 @@ class CaptureError(SeeressError):
 class MiningError(SeeressError):
     """The activity record could not be mined, or a proposal is not in a state a command
     needs."""
+
+
+class SearchStopped(MiningError):
+    """The search for what recurs in the record held too much and was stopped: there is
+    too much in the record to search it whole."""

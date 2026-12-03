@@ -5,6 +5,7 @@ The record is invented and written for each test under a temporary home. The clo
 read: whatever time the work needs comes in as `now`.
 """
 
+import functools
 import json
 from collections.abc import Sequence
 from dataclasses import replace
@@ -490,6 +491,57 @@ def test_show_of_a_proposal_that_is_not_there_refuses_and_names_the_ones_there_a
 def test_show_when_no_proposal_was_ever_remembered_says_so(tmp_path: Path) -> None:
     with pytest.raises(MiningError, match="none"):
         mine.show("nope", tmp_path)
+
+
+def test_show_refuses_a_name_none_has_before_the_record_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record can be large, and a name none has needs none of it. Before, the whole record
+    was read for a proposal that was not there, and only then was the name refused."""
+
+    def read(*_: object) -> None:
+        raise AssertionError("the record was read")
+
+    monkeypatch.setattr(mine, "_read", read)
+
+    with pytest.raises(MiningError, match="none"):
+        mine.show("nope", tmp_path)
+
+
+def test_show_shows_a_proposal_without_its_evidence_when_the_search_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Too many sets of sites that come back together stop the search, and a mine refuses
+    and says to mine fewer hours. Show has no hours: the proposal is shown without its
+    paths and steps, and a line says why. Before, show refused with the words of a mine. No
+    record has reached the limit; here it is lowered to be reached."""
+    write(
+        tmp_path,
+        FILE,
+        *[
+            line
+            for day in THREE_DAYS
+            for hour, pair in enumerate(("ab", "cd", "ef"), start=9)
+            for line in ritual(day, pair, hour)
+        ],
+    )
+    proposals.remember(tmp_path, a_proposal(name=names("ab"), sites=("a.example", "b.example")))
+    monkeypatch.setattr(miner, "clusters", functools.partial(miner.clusters, considered_at_most=2))
+
+    with pytest.raises(MiningError, match="too many sets of sites"):
+        mine.mine(tmp_path, ask=None, now=NOW)
+    shown = mine.show(names("ab"), tmp_path)
+
+    assert shown.splitlines()[:3] == [
+        f"{names('ab')}   proposed",
+        "  sites:  a.example → b.example",
+        "  seen:   on 3 days, in 3 sittings; first 2026-11-16T09:00:00, last"
+        " 2026-11-20T09:02:00; usually at hour 9",
+    ]
+    assert (
+        "  Too much is recorded to search it for the paths and steps of one proposal. seeress"
+        " mine --hours 168 reads the last week only." in shown.splitlines()
+    )
 
 
 def test_a_goal_in_the_users_own_words_approves_a_proposal(tmp_path: Path) -> None:
