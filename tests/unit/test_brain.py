@@ -4,6 +4,7 @@ The guard's rule is capability. A page Seeress cannot check is treated as a clie
 and a client page may only be sent to a model on this machine.
 """
 
+import http.client
 import io
 import json
 import urllib.error
@@ -25,8 +26,8 @@ USER = brain.Message(role="user", content="hi")
 
 def answered_by(monkeypatch: pytest.MonkeyPatch, exchange: Any) -> None:
     """The request reaches exchange, whichever way brain opens the address."""
-    monkeypatch.setattr(urllib.request, "urlopen", exchange)
     monkeypatch.setattr(brain, "_direct_opener", lambda: SimpleNamespace(open=exchange))
+    monkeypatch.setattr(brain, "_environment_opener", lambda: SimpleNamespace(open=exchange))
 
 
 def guard(home: Path, *domains: str) -> None:
@@ -370,7 +371,10 @@ def test_the_model_on_this_machine_is_asked_through_no_proxy(
     """urllib's own opener hands a request to a proxy that http_proxy names, a request to
     this machine included. A proxy would see the prompt, and could answer in the model's
     place. A review tried it: with http_proxy named, the request to the local model went to
-    the proxy."""
+    the proxy. The same opener follows no redirect: with the library's handler, an answer
+    that sent the request to another port was followed, with the key in its header, and the
+    answer from there was taken for the model's (tried on 2026-12-03, on two servers of this
+    machine)."""
     built: list[tuple[object, ...]] = []
 
     class Opens:
@@ -388,23 +392,90 @@ def test_the_model_on_this_machine_is_asked_through_no_proxy(
     monkeypatch.setattr(urllib.request, "urlopen", the_default)
 
     assert brain.chat(LOCAL, [USER], timeout=7) == "local"
-    ((handler,),) = built  # one opener, made of one handler, and it names no proxy
-    assert isinstance(handler, urllib.request.ProxyHandler)
-    assert vars(handler) == vars(urllib.request.ProxyHandler({}))
+    (made_of,) = built  # one opener, made of these two alone, and no proxy is named
+    assert [type(handler) for handler in made_of] == [
+        urllib.request.ProxyHandler,
+        config.NoRedirect,
+    ]
+    assert vars(made_of[0]) == vars(urllib.request.ProxyHandler({}))
 
 
-def test_a_model_that_is_not_on_this_machine_is_asked_the_default_way(
+def test_a_model_that_is_not_on_this_machine_keeps_the_proxies_and_follows_no_redirect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A company may need its proxy to reach the model it pays for: nothing changes for an
-    address that is not on this machine."""
-    exchange = Exchange()
+    """A company may need its proxy to reach the model it pays for: the proxies of the
+    environment stay, for an address that is not on this machine. The library's own opener
+    is not used there any more: it follows a redirect. Tried on 2026-12-03, on two servers of
+    this machine and an address that is not loopback: a 301 and a 302 turned the request into
+    a GET, without the body but with the key in its header, sent it to the other server, and
+    took its answer for the model's."""
+    built: list[tuple[object, ...]] = []
 
-    def never(*handlers: object) -> None:
-        raise AssertionError("a special opener was built for an address that is not loopback")
+    class Opens:
+        def open(self, request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+            return io.BytesIO(b'{"choices": [{"message": {"content": "hello there"}}]}')
 
-    monkeypatch.setattr(urllib.request, "build_opener", never)
-    monkeypatch.setattr(urllib.request, "urlopen", exchange)
+    def build(*handlers: object) -> Opens:
+        built.append(handlers)
+        return Opens()
+
+    def never(*args: object, **kwargs: object) -> None:
+        raise AssertionError("an opener that follows a redirect was used")
+
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    monkeypatch.setattr(urllib.request, "urlopen", never)
 
     assert brain.chat(CLOUD, [USER], timeout=7) == "hello there"
-    assert len(exchange.requests) == 1
+    (made_of,) = built  # one opener, made of this one alone: its own proxies stay the library's
+    assert [type(handler) for handler in made_of] == [config.NoRedirect]
+
+
+@pytest.mark.parametrize(
+    ("address", "opener_of"),
+    [
+        ("http://localhost:11434/v1/chat/completions", "_direct_opener"),
+        ("https://api.z.ai/api/paas/v4/chat/completions", "_environment_opener"),
+    ],
+)
+def test_an_answer_that_sends_the_model_s_request_elsewhere_raises(
+    monkeypatch: pytest.MonkeyPatch, address: str, opener_of: str
+) -> None:
+    """The opener brain uses on each side of the guard follows no redirect: an answer that
+    sends the request elsewhere raises, to another port, to another machine or by ftp,
+    whichever code says so. With the library's handler, 301, 302 and 303 were followed as a
+    GET without the body and with the key in its header (tried on 2026-12-03, on two servers
+    of this machine). The socket is a double here; what is held is what the opener does with
+    such an answer. The whole way is a test on two real servers (tests/e2e/test_brain.py)."""
+    asked: list[tuple[str, float | None]] = []
+
+    class Answered:
+        def read(self, size: int | None = -1) -> bytes:
+            return b"{}"
+
+        def __enter__(self) -> "Answered":
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            return None
+
+    def opened(
+        self: urllib.request.OpenerDirector, url: str, timeout: float | None = None
+    ) -> Answered:
+        asked.append((url, timeout))
+        return Answered()
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+    opener = getattr(brain, opener_of)()
+    request = urllib.request.Request(address)  # noqa: S310 - a fixed address, http or https
+    request.timeout = 300.0  # set by the opener when it opens a request
+    for code in (301, 302, 303, 307, 308):
+        for elsewhere in (
+            "http://127.0.0.1:1/chat/completions",
+            "https://elsewhere.invalid/chat/completions",
+            "ftp://127.0.0.1/chat/completions",
+        ):
+            answer = http.client.HTTPMessage()
+            answer["Location"] = elsewhere
+            with pytest.raises(urllib.error.HTTPError):
+                opener.error("http", request, io.BytesIO(b""), code, "a redirect", answer)
+    assert asked == []

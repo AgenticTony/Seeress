@@ -4,7 +4,8 @@ endpoint_for is the domain guard, and it fails closed. A page Seeress could not 
 counts as a client page, and on a client page only a model on this machine may be used.
 
 chat speaks OpenAI-compatible chat completions with the standard library only, so nothing
-stands between Seeress and the endpoint.
+stands between Seeress and the endpoint: a model on this machine is asked through no proxy,
+and no answer sends a request anywhere else.
 """
 
 import json
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
-from .config import PROFILES, domain_matches, is_loopback, load_settings
+from .config import PROFILES, NoRedirect, direct_opener, domain_matches, is_loopback, load_settings
 from .errors import BrainError, ConfigError, GuardViolation
 
 DETAIL_CAP = 200
@@ -120,22 +121,36 @@ def chat(endpoint: Chosen, messages: Sequence[Message], timeout: float = 300) ->
 
 
 def _direct_opener() -> urllib.request.OpenerDirector:
-    """An opener that names no proxy, for a model on this machine.
+    """An opener for a model on this machine: it asks this machine alone, through no proxy
+    and following no redirect (config.direct_opener).
 
     urllib's own opener hands a request to a proxy that http_proxy names, a request to
     this machine included: so a proxy would see the prompt, and could answer in the
-    model's place. A request to any other address keeps the library's way, since a
-    company may need its proxy to reach the model it pays for.
+    model's place.
     """
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return direct_opener()
+
+
+def _environment_opener() -> urllib.request.OpenerDirector:
+    """An opener for a model that is not on this machine: it names the proxies the
+    environment does, since a company may need its proxy to reach the model it pays for,
+    and it follows no redirect.
+
+    urllib's own opener follows a redirect wherever it names, with the key in its
+    header, and takes the answer from there for the model's.
+    """
+    return urllib.request.build_opener(NoRedirect())
 
 
 def _send(request: urllib.request.Request, timeout: float, name: str) -> bytes:
     """Send one request and return the body. The scheme is checked where the call is made."""
     if urlsplit(request.full_url).scheme not in {"http", "https"}:
         raise BrainError(f"{name} is not an http or https address; no request was sent")
-    opening: Any = urllib.request.urlopen
+    # Neither opener follows a redirect: an answer that sends the request elsewhere raises,
+    # with the status it gave.
     if is_loopback(request.full_url):
-        opening = _direct_opener().open
+        opening: Any = _direct_opener().open
+    else:
+        opening = _environment_opener().open
     with opening(request, timeout=timeout) as response:
         return bytes(response.read())
