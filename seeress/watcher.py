@@ -210,6 +210,20 @@ def _held_quiet(seconds: float) -> str:
     )
 
 
+def _another_capture(said: dict[str, Any]) -> str:
+    """Why nothing was started: a capture that holds no lock is running for this home. What
+    there is to do."""
+    pid, state, since = said["pid"], said["state"], said["since"]
+    return (
+        "Nothing was changed. A capture that holds no lock is running for this home:"
+        f" pid {pid}, {state} since {since}. A capture takes the lock on the code of today, so"
+        " this one runs on code from before there was one, and the agent's would record"
+        " beside it: every event, twice. Stop that capture first, with Ctrl-C in the terminal"
+        f" that runs it, or with kill {pid} once ps -p {pid} shows it is the capture. Then run"
+        " seeress watch-start again."
+    )
+
+
 def start() -> str:
     """Write the agent and load it. Returns what to tell the person.
 
@@ -225,8 +239,21 @@ def start() -> str:
     and it names the home absolute, whatever folder this was run from. When the loading
     fails, the system is asked whether an agent is loaded, and the answer says which is at
     work: the one before, on the file it had, or none.
+
+    Nothing is changed while a capture that holds no lock is running for the home: one
+    started by hand on code from before there was a lock. The agent's would record beside it,
+    every event twice.
     """
     home = Path(os.path.abspath(config.seeress_home()))
+    try:
+        other = capture.without_the_lock(home)
+    except OSError as error:
+        return (
+            "Nothing was changed: whether another capture records for this home could not be"
+            f" asked. {error}"
+        )
+    if other is not None:
+        return _another_capture(other)
     before = capture.reported_by(home)
     py = capture.interpreter()
     plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"

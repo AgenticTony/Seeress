@@ -2986,6 +2986,88 @@ def test_when_the_system_has_no_lock_to_give_the_capture_records_as_it_did(
     ]
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("connected", None),
+        ("down", "Chrome publishes no address for this user"),
+        ("refused", "The file where Chrome publishes its address could not be read"),
+    ],
+)
+def test_a_capture_that_runs_and_holds_no_lock_is_named(
+    tmp_path: Path, state: str, reason: str | None
+) -> None:
+    """A capture takes the lock of the home before it writes anything, and lets it go when it
+    ends. One that says it is running, then, and leaves the lock free, runs on code from
+    before there was a lock: one started by hand before the swap. Its report is the answer,
+    for the starter of the agent to refuse beside it."""
+    said = said_to_be(tmp_path, state, reason, events=7, last_event=TS)
+
+    assert capture.without_the_lock(tmp_path) == said
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+def test_a_capture_that_has_ended_is_not_named(tmp_path: Path, state: str) -> None:
+    """Ended is ended, whoever runs under its number since. Only a capture that says it is
+    running stops the starter."""
+    said_to_be(tmp_path, state, None, events=7, last_event=TS)
+
+    assert capture.without_the_lock(tmp_path) is None
+
+
+def test_a_capture_whose_process_is_gone_is_not_named(tmp_path: Path) -> None:
+    """A report outlives the capture that wrote it when that one ended without a word. The
+    system is asked whether its process runs."""
+    said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+
+    assert capture.without_the_lock(tmp_path, alive=lambda pid: False) is None
+
+
+def test_with_no_report_nothing_is_named_and_nothing_is_made(tmp_path: Path) -> None:
+    assert capture.without_the_lock(tmp_path) is None
+
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the system holds no lock on a file there")
+def test_a_capture_that_runs_and_holds_the_lock_is_not_named(tmp_path: Path) -> None:
+    """The capture of the agent holds the lock from before its first report until it ends.
+    The starter asks this before the agent is loaded, when that capture may be running: the
+    agent's new one waits behind it, and records nothing beside it."""
+    said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+    other = capture._Lock(tmp_path)
+    assert other.take() is True
+    try:
+        assert capture.without_the_lock(tmp_path) is None
+    finally:
+        other.let_go()
+
+
+def test_asking_whether_a_lock_is_held_leaves_no_file_and_holds_nothing(
+    tmp_path: Path,
+) -> None:
+    """The question is asked of the file the lock is taken on, and a home where no capture
+    took it has none. One is not made for the question, and the lock is let go with it:
+    "nothing was changed" holds for the starter that asks."""
+    said = said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+
+    assert capture.without_the_lock(tmp_path) == said
+    assert not (tmp_path / "watch" / capture.LOCK_FILE).exists()
+    with capture.the_only_capture(tmp_path) as held:
+        assert held is True
+
+
+def test_a_lock_that_cannot_be_asked_is_an_error_and_not_a_guess(tmp_path: Path) -> None:
+    """The file the lock is taken on is something no process can open it as. Whether a
+    capture holds it is not known then, and the one asking is told so, not told one of the
+    two."""
+    said_to_be(tmp_path, "connected", None, events=7, last_event=TS)
+    (tmp_path / "watch" / capture.LOCK_FILE).mkdir()
+
+    with pytest.raises(OSError):
+        capture.without_the_lock(tmp_path)
+
+
 def raises(error: Exception) -> Callable[[], str]:
     """A lookup of Chrome's address that raises an error of the kind given, each time."""
 

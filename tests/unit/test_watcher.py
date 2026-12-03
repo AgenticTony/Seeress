@@ -215,6 +215,15 @@ HELD_QUIET = (
 )
 THE_AGENT = (["launchctl", "unload", "{plist}"], ["launchctl", "load", "{plist}"])
 NO_WORD = "No word from the capture in 0 seconds."
+HOLDS_NO_LOCK = (
+    "Nothing was changed. A capture that holds no lock is running for this home: pid"
+    f" {os.getpid()}, connected since {SINCE}. A capture takes the lock on the code of"
+    " today, so this one runs on code from before there was one, and the agent's would"
+    " record beside it: every event, twice. Stop that capture first, with Ctrl-C in the"
+    " terminal that runs it, or with"
+    f" kill {os.getpid()} once ps -p {os.getpid()} shows it is the capture. Then run"
+    " seeress watch-start again."
+)
 
 
 def the_agent(plist: Path) -> list[list[str]]:
@@ -500,6 +509,53 @@ def test_start_names_an_absolute_home_whatever_folder_it_runs_from(
     assert the_agent_file(plist)["ProgramArguments"][-2:] == ["--home", str(named)]
     assert the_agent_file(plist)["StandardOutPath"] == str(named / "watch" / "logger.log")
     assert f"Its log: {named / 'watch' / 'logger.log'}" in answer
+
+
+def test_start_changes_nothing_while_a_capture_that_holds_no_lock_is_running(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture started by hand before the swap takes no lock: there was none to take. The
+    agent's would have taken the free lock and recorded beside it, every event twice, and
+    each would have overwritten the other's report. The starter asks first, and changes
+    nothing while that one runs."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")
+    capture.write_status(
+        config.seeress_home(), "connected", None, events=9, last_event=None, now=WHEN
+    )
+
+    answer = watcher.start()
+
+    assert commands == []
+    assert plist.read_text() == "<plist/>"
+    assert not plist.with_name(f"{plist.name}.new").exists()
+    assert answer == HOLDS_NO_LOCK
+
+
+def test_start_changes_nothing_and_says_so_when_the_lock_cannot_be_asked(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether another capture holds the lock is asked of a file. When that file cannot be
+    opened, the answer is not a guess: nothing is changed, and the fault is named."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    capture.write_status(
+        config.seeress_home(), "connected", None, events=0, last_event=None, now=WHEN
+    )
+    (config.seeress_home() / "watch" / capture.LOCK_FILE).mkdir()
+
+    answer = watcher.start()
+
+    assert commands == []
+    assert not (home / AGENT_DIR / "ai.seeress.spike-watch.plist").exists()
+    assert not (home / AGENT_DIR / "ai.seeress.spike-watch.plist.new").exists()
+    assert answer.startswith(
+        "Nothing was changed: whether another capture records for this home could not be asked."
+    )
+    assert capture.LOCK_FILE in answer
 
 
 def test_a_file_that_cannot_be_written_changes_nothing(

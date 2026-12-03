@@ -1133,6 +1133,32 @@ def reported_by(home: Path) -> int | None:
     return None if said is None else said["pid"]
 
 
+# What a capture says while its process keeps running: it records, or waits for the browser,
+# or for what would let it read the browser's address.
+RUNNING = ("connected", "down", "refused")
+
+
+def without_the_lock(home: Path, *, alive: Callable[[int], bool] = _alive) -> dict[str, Any] | None:
+    """The report of a capture that is running and holds no lock of this home, or None.
+
+    A capture takes the lock of the home before it writes anything, and lets it go when it
+    ends. One that says it is running, then, and leaves the lock free, runs on code from
+    before there was a lock: one started by hand before the swap. Two captures on one home
+    write every event twice, so the starter of the agent refuses while this one runs. The
+    question is asked of the lock file as it is: one there is none of is not made.
+
+    Whether the process is running is asked of the system, and a number that a process took
+    since the capture ended is taken for the capture's.
+
+    Raises OSError when the lock file cannot be opened.
+    """
+    said = _report(home)
+    if said is None or said["state"] not in RUNNING or not alive(said["pid"]):
+        return None
+    with the_only_capture(home, make=False) as free:
+        return said if free else None
+
+
 # How long the agent's starter waits for the first report of the capture it started, and how
 # often it looks. A capture writes its first report as soon as it holds the lock of the home.
 FIRST_WORD_SECONDS = 10.0
@@ -1563,16 +1589,23 @@ class _Lock:
     lock to give, take() is True as well and `unavailable` says why: the capture then
     records as it did before there was a lock. On Windows there is none to take.
 
-    Raises OSError when the file cannot be made.
+    Without make, a file there is none of is not made, and take() is True: the question is
+    asked of what is there, and nothing is left behind by it.
+
+    Raises OSError when the file cannot be opened, or made.
     """
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, *, make: bool = True) -> None:
         self.unavailable: OSError | None = None
-        self._opened: int | None = os.open(
-            activity.private_folder(home / "watch") / LOCK_FILE,
-            os.O_RDWR | os.O_CREAT,
-            activity.PRIVATE_FILE,
-        )
+        path = activity.private_folder(home / "watch") / LOCK_FILE
+        try:
+            self._opened: int | None = os.open(
+                path, os.O_RDWR | (os.O_CREAT if make else 0), activity.PRIVATE_FILE
+            )
+        except FileNotFoundError:
+            if make:
+                raise
+            self._opened = None
 
     def take(self) -> bool:
         if self._opened is None or self.unavailable is not None or sys.platform == "win32":
@@ -1596,7 +1629,9 @@ class _Lock:
 
 
 @contextlib.contextmanager
-def the_only_capture(home: Path, *, stop: threading.Event | None = None) -> Iterator[bool]:
+def the_only_capture(
+    home: Path, *, stop: threading.Event | None = None, make: bool = True
+) -> Iterator[bool]:
     """Whether the capture of this process is the only one for this home, for as long as
     the with lasts.
 
@@ -1607,15 +1642,16 @@ def the_only_capture(home: Path, *, stop: threading.Event | None = None) -> Iter
     until that one has ended: the capture started by hand can still be running when the
     agent's begins, and the agent's takes over without a hand. It does not end instead: the
     system would start it again every few seconds for as long as the other ran. Without a
-    stop it does not wait: that is the question watch-start asks.
+    stop it does not wait: that is the question watch-start asks. Without make, the lock
+    file is not made: that is the question the starter asks of a capture that takes no lock.
 
     Yields True when this process holds the lock, and when the system has no lock to give
     (said in the log: it is not assured then that this is the only capture). Yields False
     only when another capture held the lock and the stop was set.
 
-    Raises OSError when the lock file cannot be made.
+    Raises OSError when the lock file cannot be opened, or made.
     """
-    held = _Lock(home)
+    held = _Lock(home, make=make)
     waiting = False
     try:
         while not held.take():
