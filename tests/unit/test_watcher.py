@@ -176,9 +176,12 @@ NOW_STARTS = (
     "The agent ai.seeress.spike-watch now starts the capture. It starts again after a reboot,"
     " and whenever it ends."
 )
-BY_HAND = (
-    "A capture started by hand is still running. The agent's capture waits for it to end and"
-    " records nothing until then; to hand over now, stop that one. What it says of itself:"
+HELD_QUIET = (
+    "A capture holds this home, and has said nothing for 0 seconds. It may be the agent's own,"
+    " before it reports for the first time, or one started by hand that the agent's waits"
+    " behind. If Chrome asks whether to allow remote debugging, answer it. To hand over from"
+    " a capture started by hand, stop that one. What was last written of the capture, by"
+    " whichever process:"
 )
 THE_AGENT = (["launchctl", "unload", "{plist}"], ["launchctl", "load", "{plist}"])
 NO_WORD = "No word from the capture in 0 seconds."
@@ -245,7 +248,7 @@ def test_start_says_so_when_the_capture_says_nothing_in_time(
     nothing. That is not "running"."""
     commands: list[list[str]] = []
     record_launchctl(monkeypatch, commands)
-    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
 
     answer = watcher.start()
 
@@ -259,15 +262,18 @@ def test_start_says_so_when_the_capture_says_nothing_in_time(
     )
 
 
-def test_start_says_when_a_capture_started_by_hand_is_still_running(
+def test_start_says_what_is_known_of_a_capture_that_holds_the_home_and_says_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The swap can be made while the capture started by hand still runs. The agent's
-    capture then records nothing and says nothing, and takes over when that one ends. To
-    say "running" there would leave two captures, and every event twice."""
+    """A capture holds the home and has said nothing. The agent's own holds it before it
+    reports for the first time, and one started by hand holds it while the agent's waits
+    behind: of a holder that has said nothing for ten seconds, which of the two it is, is
+    not known. Said as "started by hand", it was wrong each time Chrome had not let the"
+    agent's in yet. Now what is said is what is known, what to do in either case, and
+    what was last written, as the last word of whichever process wrote it."""
     commands: list[list[str]] = []
     record_launchctl(monkeypatch, commands)
-    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
     capture.write_status(
         config.seeress_home(), "connected", None, events=0, last_event=None, now=WHEN
     )
@@ -277,18 +283,19 @@ def test_start_says_when_a_capture_started_by_hand_is_still_running(
 
     plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
     assert commands == the_agent(plist)
-    assert answer == f"{NOW_STARTS}\n{BY_HAND}\n{RECORDING}\nstop -> seeress watch-stop"
+    assert answer == f"{NOW_STARTS}\n{HELD_QUIET}\n{RECORDING}\nstop -> seeress watch-stop"
+    assert "started by hand is still running" not in answer
 
 
 def test_start_takes_the_capture_s_word_over_a_lock_held_for_a_moment(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The capture takes the lock and then writes its report. Between the two the lock is
-    held and there is no word. The word is looked for once more before "started by hand" is
-    said."""
+    held and there is no word. The word is looked for once more, with no wait, before it is
+    said that a capture holds the home and has said nothing."""
     commands: list[list[str]] = []
     record_launchctl(monkeypatch, commands)
-    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
     words = iter([None, RECORDING])
 
     def first_word(*args: object, **kwargs: object) -> str | None:
@@ -323,8 +330,35 @@ def test_start_waits_for_the_capture_s_word_as_long_as_it_says(
 
     answer = watcher.start()
 
-    assert asked == [watcher.FIRST_WORD_SECONDS] == [capture.FIRST_WORD_SECONDS]
+    assert asked == [capture.FIRST_WORD_SECONDS]
     assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
+
+
+def test_the_seconds_said_are_the_one_constant(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait for the first word is named in one place, and every word said of it comes
+    from there: the constant was defined twice, and the two could have drifted apart. The
+    second look, once the home is found held, waits no time at all and is asked for none."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 7.0)
+    asked: list[float] = []
+
+    def first_word(
+        home: Path, before: int | None, *, seconds: float, **kwargs: object
+    ) -> str | None:
+        asked.append(seconds)
+        return None
+
+    monkeypatch.setattr(capture, "first_word", first_word)
+
+    with capture.the_only_capture(config.seeress_home()):
+        held = watcher.start()
+    answer = watcher.start()
+
+    assert asked == [7.0, 0.0, 7.0]
+    assert "has said nothing for 7 seconds" in held
+    assert "No word from the capture in 7 seconds." in answer
+    assert "10 seconds" not in held + answer
 
 
 def test_start_does_not_take_the_report_of_the_capture_before_for_the_new_one_s_word(
@@ -335,7 +369,7 @@ def test_start_does_not_take_the_report_of_the_capture_before_for_the_new_one_s_
     an answer from a capture that is running, and only "not running" would hint at it."""
     commands: list[list[str]] = []
     record_launchctl(monkeypatch, commands)
-    monkeypatch.setattr(watcher, "FIRST_WORD_SECONDS", 0.0)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
     capture.write_status(
         config.seeress_home(), "stopped", None, events=4, last_event=SINCE, now=WHEN - 3600
     )

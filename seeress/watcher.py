@@ -185,18 +185,28 @@ def logger_main(seconds: float | None = None):
 
 # ---------------------------------------------------------------- control ---
 
-# How long watch-start waits for the first report of the capture it started.
-FIRST_WORD_SECONDS = 10.0
-
 NOW_STARTS = (
     "The agent ai.seeress.spike-watch now starts the capture. It starts again after a reboot,"
     " and whenever it ends."
 )
-BY_HAND = (
-    "A capture started by hand is still running. The agent's capture waits for it to end and"
-    " records nothing until then; to hand over now, stop that one. What it says of itself:"
-)
 STOP = "stop -> seeress watch-stop"
+
+
+def _held_quiet(seconds: float) -> str:
+    """What is said of a capture that holds the home and has said nothing for seconds.
+
+    Which capture it is, is not known. The agent's own holds the lock before it reports for
+    the first time, and Chrome may keep it waiting there; one started by hand holds it while
+    the agent's waits behind. Both are said, with what there is to do in either case, and
+    with what was last written: said before as one started by hand, which was not known.
+    """
+    return (
+        f"A capture holds this home, and has said nothing for {seconds:g} seconds. It may be"
+        " the agent's own, before it reports for the first time, or one started by hand that"
+        " the agent's waits behind. If Chrome asks whether to allow remote debugging, answer"
+        " it. To hand over from a capture started by hand, stop that one. What was last"
+        " written of the capture, by whichever process:"
+    )
 
 
 def start() -> str:
@@ -239,23 +249,24 @@ def start() -> str:
 def _the_capture_says(home: Path, before: int | None) -> str:
     """The first report of the capture the agent started, in a line. Or why there is none.
 
-    A capture that waits behind one started by hand writes nothing, and so does one that is
-    gone. The lock of the home tells them apart: the one that waits leaves it to the other,
-    and the one that is gone holds nothing.
+    A capture that waits behind another writes nothing, and so does one that is gone. The
+    lock of the home tells a holder from what is gone: the holder keeps it, and what is gone
+    holds nothing. Which capture holds it is not known (see _held_quiet).
     """
-    word = capture.first_word(home, before, seconds=FIRST_WORD_SECONDS)
+    word = capture.first_word(home, before, seconds=capture.FIRST_WORD_SECONDS)
     if word is not None:
         return word
     with capture.the_only_capture(home) as free:
         if not free:
             # The capture takes the lock and then writes its report. Between the two the lock
-            # is held and there is no word: looked for once more before "by hand" is said.
+            # is held and there is no word: looked for once more, with no wait.
             word = capture.first_word(home, before, seconds=0.0)
             if word is not None:
                 return word
-            return f"{BY_HAND}\n{capture.status(home)}"
+            return f"{_held_quiet(capture.FIRST_WORD_SECONDS)}\n{capture.status(home)}"
     return (
-        f"No word from the capture in {FIRST_WORD_SECONDS:g} seconds. {capture.status(home)}\n"
+        f"No word from the capture in {capture.FIRST_WORD_SECONDS:g} seconds."
+        f" {capture.status(home)}\n"
         f"Its log: {home / 'watch' / 'logger.log'}"
     )
 
