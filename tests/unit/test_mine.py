@@ -381,6 +381,52 @@ def test_only_the_strongest_candidates_are_proposed(tmp_path: Path) -> None:
     assert len(model.prompts) == 1
 
 
+def test_the_report_says_how_many_patterns_are_not_listed(tmp_path: Path) -> None:
+    """Three rituals and room for two: the report says that one more recurs. Before, the list
+    ended without a word, and what was left out could not be told from what was not there."""
+    week(tmp_path)
+    write(tmp_path, A_THIRD_FILE, *[line for day in THREE_DAYS for line in ritual(day, "pqr", 13)])
+    write(tmp_path, ANOTHER_FILE, *[line for day in THREE_DAYS for line in ritual(day, "xyz", 11)])
+
+    report = mine.mine(tmp_path, ask=None, now=NOW, asked_at_most=2)
+
+    assert "Proposals: 2." in report.splitlines()
+    assert "  1 more pattern recurs and is not listed." in report.splitlines()
+    assert "of them" not in report
+
+
+def test_the_report_counts_the_patterns_not_listed_that_have_steps(tmp_path: Path) -> None:
+    """Two rituals and two tasks, and room for two: the two tasks are left out, and the report
+    says how many of those left out have steps. A task ranks below a ritual seen in as many
+    sittings whose sites come earlier in the alphabet. Each is in a sitting of its own, more
+    than the half hour that parts two sittings from the next."""
+    week(tmp_path, "abc")
+    write(tmp_path, ANOTHER_FILE, *[line for day in THREE_DAYS for line in ritual(day, "pqr", 16)])
+    hours = {"x1.example": ("T09:", "T10:"), "x2.example": ("T09:", "T14:")}
+    lines = [
+        {**line, "site": site, "ts": line["ts"].replace(*hours[site])}
+        for site in hours
+        for day in THREE_DAYS
+        for line in job(day)
+    ]
+    write(tmp_path, A_THIRD_FILE, *lines)
+    evening = activity.epoch(f"{FRIDAY}T18:00:00")
+
+    report = mine.mine(tmp_path, ask=None, now=evening, asked_at_most=2)
+
+    assert "Proposals: 2." in report.splitlines()
+    assert "  2 more patterns recur and are not listed." in report.splitlines()
+    assert "  2 of them have steps." in report.splitlines()
+
+
+def test_the_report_says_nothing_of_a_list_that_is_not_cut(tmp_path: Path) -> None:
+    week(tmp_path)
+
+    report = mine.mine(tmp_path, ask=None, now=NOW)
+
+    assert "not listed" not in report
+
+
 # ------------------------------------------------------ the proposal commands ---
 
 

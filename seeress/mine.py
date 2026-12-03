@@ -141,6 +141,7 @@ def mine(
         moment,
         pairs,
         len(too_long),
+        offered[asked_at_most:],
         schedule,
     )
 
@@ -183,12 +184,14 @@ def _report(
     now: float,
     pairs: Sequence[tuple[Candidate, Proposal]],
     too_long: int,
+    left_out: Sequence[Candidate],
     schedule: Schedule,
 ) -> str:
     """What was mined, then where the record has no data, then the proposals.
 
     recorded is how many events the record holds; mined, how many are a person's once the
     agent's runs are taken out. Each pair is a candidate and the proposal remembered for it.
+    left_out is what recurs and is not listed, past the strongest that are asked about.
     """
     lines = [
         f"Mined {_window(hours)}: {_count(mined, 'event')} in {_count(len(sittings), 'sitting')}.",
@@ -206,10 +209,31 @@ def _report(
         lines.append(f"  Something must recur on at least {DAYS_NEEDED} days to be proposed.")
     else:
         lines.append(f"Proposals: {len(pairs)}.")
-        last = sorted(pairs, key=lambda pair: pair[1].status == "dismissed")
-        for candidate, proposal in last:
-            lines.extend(_proposal_lines(proposal, candidate, home=home))
+    lines.extend(_left_out_lines(left_out))
+    last = sorted(pairs, key=lambda pair: pair[1].status == "dismissed")
+    for candidate, proposal in last:
+        lines.extend(_proposal_lines(proposal, candidate, home=home))
     return "\n".join(lines) + "\n"
+
+
+def _left_out_lines(left_out: Sequence[Candidate]) -> list[str]:
+    """What recurs and is not listed: how many patterns, and how many of them have steps.
+
+    A person reads no more than a screen, so the strongest are listed and the rest is not.
+    The report says so: before, a list that was cut looked like all there was, and a task
+    with steps could be left out without a word.
+    """
+    if not left_out:
+        return []
+    patterns = "pattern" if len(left_out) == 1 else "patterns"
+    verb = "recurs" if len(left_out) == 1 else "recur"
+    is_or_are = "is" if len(left_out) == 1 else "are"
+    lines = [f"  {len(left_out)} more {patterns} {verb} and {is_or_are} not listed."]
+    with_steps = sum(1 for candidate in left_out if candidate.steps is not None)
+    if with_steps:
+        has_or_have = "has" if with_steps == 1 else "have"
+        lines.append(f"  {with_steps} of them {has_or_have} steps.")
+    return lines
 
 
 def _window(hours: float | None) -> str:
