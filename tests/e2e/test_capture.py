@@ -1653,3 +1653,19 @@ def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_s
     assert "1 events written; 0 outside the schedule; 0 over the cap" in err
     assert "the address came from the port" in err and "IsADirectoryError" in err
     assert "refused" not in err
+
+
+def test_the_home_of_a_test_refuses_the_user_s_own_chrome(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fixture of the home makes two things fail loudly: looking up the user's Chrome,
+    and reading where it publishes its address. A capture started with no address does the
+    second, and one test starts a capture as a process, so it is guarded as the first is.
+    Should the fixture stop guarding either, this fails. Nothing real is read then either:
+    the home of the user is the home of the test here."""
+    monkeypatch.setenv("HOME", str(home.parent))
+
+    with pytest.raises(AssertionError, match="must not read where the user's own Chrome is"):
+        config.chrome_address()
+    with pytest.raises(AssertionError, match="must not attach to the user's own Chrome"):
+        config.browser_env("client")
