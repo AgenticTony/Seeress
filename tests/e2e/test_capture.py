@@ -17,11 +17,12 @@ Run them with:  .venv/bin/python -m pytest -m e2e
 import gc
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Buffer, Callable, Iterator
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1799,6 +1800,114 @@ def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed() ->
             thread.join(timeout=5)
 
     assert asked == ["the port"]
+
+
+def test_an_answer_whose_headers_pass_the_bound_is_read_to_the_bound_and_no_further(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole way, on a server of this machine. Its answer holds 98 header lines, 96 of
+    them of 60,000 bytes, and a body with a browser's address in it. The library reads the
+    status line and the headers before it looks at the body, so with the body alone bounded
+    it read 5,761,005 bytes, and took the address (2026-12-03). Now the bytes are bounded
+    where they come in. Counted on the socket of the ask itself, by what is asked of it. No
+    browser is started."""
+    read = [0]
+    ports: list[int] = []
+    real = socket.socket.recv_into
+
+    def counted(self: socket.socket, buffer: Buffer, nbytes: int = 0, flags: int = 0) -> int:
+        got = real(self, buffer, nbytes, flags)
+        try:
+            of_the_ask = self.getpeername()[1] == ports[0]
+        except OSError:
+            of_the_ask = False
+        if of_the_ask:
+            read[0] += got
+        return got
+
+    class Padding(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            said = json.dumps(
+                {"webSocketDebuggerUrl": f"ws://127.0.0.1:{ports[0]}/devtools/browser/none"}
+            ).encode("utf-8")
+            try:
+                # every line written raw and in order: the handler's own headers go out last
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                for _ in range(96):
+                    self.wfile.write(b"X-Pad: " + b"a" * 60_000 + b"\r\n")
+                self.wfile.write(b"Content-Type: application/json\r\n")
+                self.wfile.write(b"Content-Length: " + str(len(said)).encode("ascii") + b"\r\n")
+                self.wfile.write(b"\r\n" + said)
+            except OSError:
+                return  # the ask stopped reading, and closed the socket
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    monkeypatch.setattr(socket.socket, "recv_into", counted)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Padding)
+    ports.append(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        began = time.monotonic()
+
+        assert config.address_on(ports[0]) is None
+
+        assert time.monotonic() - began < config.ASK_SECONDS + 1.0
+        assert 0 < read[0] <= config.ANSWER_AT_MOST
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_an_answer_that_comes_slowly_is_given_up_when_its_time_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole way, on a server of this machine that answers a byte every few hundredths of
+    a second, for as long as it is asked. A timeout bounds each wait, so every byte is
+    waited for and taken, and the ask goes on for as long as the answer does, with the lock
+    of the home held and no report written (2026-12-03: five seconds later, it was still
+    being waited for). The ask has one deadline now. No browser is started."""
+    monkeypatch.setattr(config, "ASK_SECONDS", 0.5)
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Pad: ")
+                while True:
+                    self.wfile.write(b"a")
+                    time.sleep(0.05)
+            except OSError:
+                return  # the ask was given up, and the socket closed
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    answers: list[str | None] = []
+
+    def ask() -> None:
+        answers.append(config.address_on(port))
+
+    asking = threading.Thread(target=ask, daemon=True)
+    began = time.monotonic()
+    asking.start()
+    try:
+        asking.join(timeout=5)
+        took = time.monotonic() - began
+
+        assert asking.is_alive() is False, "the ask was still waiting five seconds later"
+        assert answers == [None]
+        assert took < config.ASK_SECONDS + 2.0
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_the_home_of_a_test_refuses_the_user_s_own_chrome(

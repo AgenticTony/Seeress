@@ -29,17 +29,20 @@ setting could be the one that keeps client pages away from a cloud model.
 """
 
 import http.client
+import io
 import ipaddress
 import json
 import os
 import re
+import socket
 import sys
+import time
 import tomllib
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Buffer, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Any, Protocol, cast
 from urllib.parse import urlsplit
 
 from .activity import Schedule
@@ -98,9 +101,11 @@ BU_CLI = os.path.join(os.path.dirname(sys.executable), "browser-use")
 
 CHROME_PORT_FILE = Path("Library/Application Support/Google/Chrome/DevToolsActivePort")
 
-# How long the capture waits for an answer on the port the settings name, and how much
-# of the answer it reads. The port is a number in a settings file, and anything on this
-# machine may listen there.
+# How long the capture waits for the whole answer on the port the settings name, from the
+# moment the ask begins, and how much of the answer it reads: the status line and the headers
+# counted. The port is a number in a settings file, and anything on this machine may listen
+# there. A browser answers in 592 bytes, in a few hundredths of a second (2026-12-03, on a
+# Chrome 158 that Seeress started).
 ASK_SECONDS = 2.0
 ANSWER_AT_MOST = 4096
 
@@ -263,10 +268,121 @@ def direct_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
 
+class _Receiving(Protocol):
+    """What _Bounded reads through: the two asks of a socket it makes itself. A test's stand-in
+    for a socket is held to the same two."""
+
+    def settimeout(self, value: float | None, /) -> None: ...
+    def recv_into(self, buffer: Buffer, /, nbytes: int = 0, flags: int = 0) -> int: ...
+
+
+class _Bounded(io.RawIOBase):
+    """What is read of the socket that answered an ask: no more than at_most bytes, and none
+    once the deadline has passed. The socket is never asked for more at a time than is left
+    of the bound, so the bound holds whatever the reader above asks for; at the bound, the
+    answer has ended.
+
+    The deadline bounds the whole ask, where a timeout bounds each wait. An answer that came
+    a byte at a time, each byte within the timeout, was waited for as long as it kept coming
+    (2026-12-03: a byte every 0.05 seconds, and five seconds later it was waited for still).
+    """
+
+    def __init__(
+        self,
+        sock: _Receiving,
+        at_most: int,
+        deadline: float | None,
+        *,
+        now: Callable[[], float] | None = None,
+    ) -> None:
+        super().__init__()
+        self._sock = sock
+        self._left = at_most
+        self._deadline = deadline
+        self._now = now if now is not None else time.monotonic
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Buffer, /) -> int:
+        if self._left <= 0:
+            return 0
+        left = None if self._deadline is None else self._deadline - self._now()
+        if left is not None and left <= 0:
+            raise TimeoutError("the ask ran out of time")
+        self._sock.settimeout(left)
+        read = self._sock.recv_into(memoryview(buffer)[: self._left])
+        self._left -= read
+        return read
+
+
+class _BoundedSocket:
+    """A socket as the library reads an answer through it: its file for reading is bounded
+    (_Bounded). For the rest, it is the socket."""
+
+    def __init__(self, sock: socket.socket, at_most: int, deadline: float | None) -> None:
+        self._sock = sock
+        self._at_most = at_most
+        self._deadline = deadline
+
+    def makefile(self, mode: str, *rest: Any) -> io.BufferedReader:
+        if "r" not in mode:  # the library asks for the answer as "rb", and for nothing else
+            raise OSError(f"a file is asked of the socket for {mode!r}")
+        return io.BufferedReader(_Bounded(self._sock, self._at_most, self._deadline))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+
+class _BoundedConnection(http.client.HTTPConnection):
+    """A connection for one ask, whose answer is read bounded (_Bounded). Its deadline is the
+    timeout, counted from when the connection is made: that is when the ask begins."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int | None = None,
+        timeout: float | None = None,
+        source_address: tuple[str, int] | None = None,
+        blocksize: int = 8192,
+    ) -> None:
+        super().__init__(host, port, timeout, source_address, blocksize)
+        self.deadline = None if timeout is None else time.monotonic() + timeout
+
+    def connect(self) -> None:
+        super().connect()
+        if self.sock is not None:
+            # the wrapper stands in for the socket, as far as the library is concerned
+            self.sock = cast(
+                socket.socket, _BoundedSocket(self.sock, ANSWER_AT_MOST, self.deadline)
+            )
+
+
+class _BoundedHTTP(urllib.request.HTTPHandler):
+    """The HTTP of the ask of the port, through a connection whose answer is bounded."""
+
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_BoundedConnection, req)
+
+
+def _ask_opener() -> urllib.request.OpenerDirector:
+    """The opener of the ask of the port: as direct_opener, and its HTTP goes through a
+    connection that reads at most ANSWER_AT_MOST bytes of the answer, the status line and the
+    headers counted, and reads none once ASK_SECONDS have passed since the ask began.
+
+    The ask of a model is not bounded so: its answer is long, and is read whole.
+    """
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), NoRedirect(), _BoundedHTTP()
+    )
+
+
 def _ask_loopback(url: str) -> str:
-    """Ask this machine, through no proxy and following no redirect (direct_opener). Returns
-    what was answered, read a bounded length. Raises what the ask raises."""
-    with direct_opener().open(url, timeout=ASK_SECONDS) as answer:
+    """Ask this machine, through no proxy and following no redirect (_ask_opener), and read
+    at most ANSWER_AT_MOST of the answer, the status line and the headers counted, within
+    ASK_SECONDS of the ask's beginning. Returns what was answered. Raises what the ask
+    raises."""
+    with _ask_opener().open(url, timeout=ASK_SECONDS) as answer:
         raw: bytes = answer.read(ANSWER_AT_MOST)
     return raw.decode("utf-8")
 

@@ -13,7 +13,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Buffer, Callable
 from pathlib import Path
 
 import pytest
@@ -504,6 +504,101 @@ def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed(
             with pytest.raises(urllib.error.HTTPError):
                 opener.error("http", asked, io.BytesIO(b""), code, "a redirect", elsewhere)
     assert sent_on == ["http://127.0.0.1:9333/json/version"]
+
+
+class Trickling:
+    """A socket that answers each ask with the next of its pieces, and says what was asked of
+    it: how much at a time, and how long it was told to wait. To read from a socket, nothing
+    is asked of it but this."""
+
+    def __init__(self, pieces: list[bytes]) -> None:
+        self.pieces = pieces
+        self.asked: list[int] = []
+        self.waits: list[float | None] = []
+
+    def settimeout(self, seconds: float | None) -> None:
+        self.waits.append(seconds)
+
+    def recv_into(self, buffer: Buffer, nbytes: int = 0, flags: int = 0) -> int:
+        view = memoryview(buffer)
+        self.asked.append(view.nbytes)
+        piece = self.pieces.pop(0) if self.pieces else b""
+        view[: len(piece)] = piece
+        return len(piece)
+
+
+def test_no_more_is_asked_of_the_socket_than_is_left_of_the_bound() -> None:
+    """The library reads the status line and the headers of an answer before it looks at the
+    body, in pieces of its own choosing: with the body alone bounded, an answer with 98
+    header lines, 96 of them of 60,000 bytes, was read whole, 5,761,005 bytes of it, and the
+    address in it was taken (2026-12-03). So the bound is kept where the bytes come in. Five
+    bytes may be read; the reader's own buffer is larger than that, so each ask is for all
+    that is left: five, then three, and then no more is asked."""
+    sock = Trickling([b"ab", b"cde", b"f"])
+
+    answer = io.BufferedReader(config._Bounded(sock, 5, None))
+
+    assert answer.read(100) == b"abcde"
+    assert answer.read(100) == b""
+    assert sock.asked == [5, 3]
+
+
+def test_once_the_deadline_is_past_the_socket_is_not_asked_again() -> None:
+    """A timeout bounds each wait, and the whole ask has one deadline: an answer a byte at a
+    time, each within the timeout, was waited for as long as it kept coming. Each wait is for
+    the time left, and once the deadline is past nothing more is asked of the socket."""
+    tick = [10.0]
+    sock = Trickling([b"a"])
+
+    answer = io.BufferedReader(config._Bounded(sock, 100, 12.5, now=lambda: tick[0]))
+    assert answer.read(1) == b"a"
+    assert sock.waits == [2.5]
+
+    tick[0] = 12.5
+    with pytest.raises(TimeoutError, match="ran out of time"):
+        answer.read(1)
+    assert sock.waits == [2.5]
+
+
+def test_the_ask_of_the_port_is_bounded_and_the_ask_of_a_model_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What is handed to the builder of openers. For the ask of the port: no proxy, no
+    redirect, and HTTP through the bounded connection. For the ask of a model: the first two
+    and not the third, for its answer is long and is read whole."""
+    built: list[tuple[urllib.request.BaseHandler, ...]] = []
+    build = urllib.request.build_opener
+
+    def built_as_given(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+        built.append(handlers)
+        return build(*handlers)
+
+    monkeypatch.setattr(urllib.request, "build_opener", built_as_given)
+
+    config._ask_opener()
+    config.direct_opener()
+
+    (port, model) = built
+    assert [type(handler) for handler in port] == [
+        urllib.request.ProxyHandler,
+        config.NoRedirect,
+        config._BoundedHTTP,
+    ]
+    assert [type(handler) for handler in model] == [urllib.request.ProxyHandler, config.NoRedirect]
+
+
+def test_the_time_of_an_ask_runs_from_when_it_begins() -> None:
+    """The deadline is set when the connection is made, which is when the ask begins, and not
+    when the answer starts to come, nor again at each wait: an answer may keep the library
+    waiting before its first byte, and between its lines. A connection is made nothing of
+    until it is connected, so no socket is asked for here."""
+    before = time.monotonic()
+    connection = config._BoundedConnection("127.0.0.1", 9333, timeout=config.ASK_SECONDS)
+    after = time.monotonic()
+
+    assert connection.deadline is not None
+    assert before + config.ASK_SECONDS <= connection.deadline <= after + config.ASK_SECONDS
+    assert config._BoundedConnection("127.0.0.1", 9333).deadline is None
 
 
 # ------------------------------------------------------- capture settings ---
