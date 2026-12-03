@@ -492,13 +492,14 @@ class Sessions:
         """A target the browser tells of. A tab is held; it is attached when its context is
         known to be the default one, which may be later.
 
-        A tab the browser tells of once the capture is begun has been opened, and a line is
-        written for the page it was opened at once the browser has been shown to be a
-        person's. One told of before is a tab that was open when the capture began: the
-        browser tells of every tab that is open before it answers anything, and does so
-        again each time the capture connects. No line is written for it. The page it is on
-        is held as though one had been, so that the tab told of again on that page leaves
-        none, and on another page leaves one.
+        A tab the browser tells of once it is ready (see _ready) has been opened, and a line
+        is written at once for the page it was opened at. One told of before is taken for a
+        tab that was open when the capture began: the browser tells of every tab that is
+        open before it answers anything, and does so again each time the capture connects.
+        No line is written for it. The page it is on is held as though one had been, so that
+        the tab told of again on that page leaves none, and on another page leaves one. A tab
+        opened in the moment before the browser is ready is taken for one of those too: its
+        first page leaves no line, and the pages it goes to after leave one.
 
         One told of again after the capture dropped it is not a tab newly opened (opened
         is False, see _moved). The page it was on when it was dropped is kept for it, and
