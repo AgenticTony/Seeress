@@ -1611,9 +1611,10 @@ def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: 
     assert line == (
         f"Capture is refused since {TS}: The file where Chrome publishes its address could not"
         " be read (PermissionError). A capture the system starts is not allowed Chrome's"
-        " folder. Letting its Python in has not been tried on this machine: System Settings,"
-        " Privacy & Security, Full Disk Access, add"
-        f" {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+        " folder. Three ways out: name the port Chrome listens on in the settings ([capture]"
+        " port), and the browser is asked for its address instead; let its Python in, which has"
+        " not been tried on this machine: System Settings, Privacy & Security, Full Disk"
+        f" Access, add {os.path.realpath(sys.executable)}; or start the capture from a terminal."
     )
     assert "remote debugging" not in line
 
@@ -2592,10 +2593,163 @@ def test_when_macos_refuses_the_file_the_logger_connects_to_nothing_and_says_wha
     )
     assert capture.status(tmp_path, alive=alive_only_this_process) == (
         f"Capture is refused since {said['since']}: {said['reason']}."
-        " A capture the system starts is not allowed Chrome's folder. Letting its Python in"
-        " has not been tried on this machine: System Settings, Privacy & Security, Full Disk"
-        f" Access, add {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+        " A capture the system starts is not allowed Chrome's folder. Three ways out: name the"
+        " port Chrome listens on in the settings ([capture] port), and the browser is asked for"
+        " its address instead; let its Python in, which has not been tried on this machine:"
+        " System Settings, Privacy & Security, Full Disk Access, add"
+        f" {os.path.realpath(sys.executable)}; or start the capture from a terminal."
     )
+
+
+PORT_IN_THE_SETTINGS = "[capture]\nport = 9333\n"
+FROM_THE_PORT = "ws://127.0.0.1:9333/devtools/browser/asked-for"
+THE_PORT_LINE = (
+    "the address came from the port 9333 of the settings: this process may not read the"
+    " file where Chrome publishes it (PermissionError)"
+)
+
+
+def asked_the_port(answer: str | None) -> tuple[Callable[[int], str | None], list[int]]:
+    """A stand-in for the ask of the port: it answers with the address given, or with
+    none, and keeps the ports it was asked."""
+    asked: list[int] = []
+
+    def address_on(port: int) -> str | None:
+        asked.append(port)
+        return answer
+
+    return address_on, asked
+
+
+def never_asked(port: int) -> str | None:
+    raise AssertionError("the port must not be asked")
+
+
+def no_file_at_the_time() -> str:
+    """The lookup of the address as it is when Chrome publishes no file. Made when the test
+    runs, for its double is defined further down this file."""
+    return no_file()()
+
+
+def test_when_macos_refuses_the_file_and_the_settings_name_a_port_the_browser_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The port asks nothing of the privacy settings of the system, which would let a
+    whole interpreter into every file. The file stays the first choice: it is Chrome's
+    word about this user's own browser, where a port is a number in a settings file."""
+    standing = Standing()
+    connected: list[str | None] = []
+
+    def connect(address: str | None, **options: object) -> Standing:
+        connected.append(address)
+        return standing
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    address_on, asked = asked_the_port(FROM_THE_PORT)
+    monkeypatch.setattr(config, "address_on", address_on)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+    caplog.set_level(logging.INFO, logger="seeress.capture")
+
+    assert capture.run(home=tmp_path, seconds=0.1) == 0
+
+    assert connected == [FROM_THE_PORT]
+    assert asked == [9333]
+    said = capture._report(tmp_path)
+    assert said is not None and said["state"] == "stopped"  # and never refused
+    said_lines = [record.getMessage() for record in caplog.records]
+    assert [line for line in said_lines if "came from the port" in line] == [THE_PORT_LINE]
+
+
+def test_that_the_address_came_from_the_port_is_said_once_however_many_tries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The port is asked each time the capture looks for the browser, for the file is still
+    refused. That it was asked is said once: a connection that keeps ending makes a try every
+    five seconds, and the same line with each would bury the lines that matter."""
+    Refused.made.clear()
+    clock = Clock()
+    monkeypatch.setattr(capture, "Recorder", Refused)
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    address_on, asked = asked_the_port(FROM_THE_PORT)
+    monkeypatch.setattr(config, "address_on", address_on)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+    caplog.set_level(logging.INFO, logger="seeress.capture")
+
+    assert capture.run(home=tmp_path, seconds=16, stop=clock) == 1
+
+    assert asked == [9333] * 4  # at 0, 5, 10 and 15 seconds
+    assert [refused.address for refused in Refused.made] == [FROM_THE_PORT] * 4
+    said_lines = [record.getMessage() for record in caplog.records]
+    assert [line for line in said_lines if "came from the port" in line] == [THE_PORT_LINE]
+
+
+def test_when_the_browser_gives_no_address_on_the_port_the_capture_is_refused_and_says_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A port in the settings is not a promise. Chrome may be on another port, or not
+    running: refused as before, and the reason says that the port was tried."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("nothing must be connected to")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    address_on, _ = asked_the_port(None)
+    monkeypatch.setattr(config, "address_on", address_on)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+
+    assert capture.run(home=tmp_path, stop=Clock(stop_after_waits=1)) == 1
+
+    said = capture._report(tmp_path)
+    assert said is not None and said["state"] == "refused"
+    assert said["reason"] == (
+        "The file where Chrome publishes its address could not be read (PermissionError), and"
+        " the browser gave no address on 127.0.0.1:9333, the port of the settings"
+    )
+
+
+@pytest.mark.parametrize(
+    "given, lookup, state",
+    [
+        pytest.param(
+            None, lambda: "ws://127.0.0.1:9/published", "stopped", id="the file can be read"
+        ),
+        pytest.param(None, no_file_at_the_time, "down", id="Chrome publishes no file"),
+        pytest.param(
+            "ws://127.0.0.1:9/given", no_file_at_the_time, "stopped", id="an address was given"
+        ),
+    ],
+)
+def test_the_port_is_asked_only_when_the_file_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    given: str | None,
+    lookup: Callable[[], str],
+    state: str,
+) -> None:
+    """The file is Chrome's word about this user's browser, and an address given to the
+    capture is a person's: neither is replaced by what a port says. And when Chrome
+    publishes no file it is not running, or has debugging off: no port is asked then."""
+    standing = Standing()
+    connected: list[str | None] = []
+
+    def connect(address: str | None, **options: object) -> Standing:
+        connected.append(address)
+        return standing
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", lookup)
+    monkeypatch.setattr(config, "address_on", never_asked)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+
+    said = capture.run(given, home=tmp_path, seconds=0.1, stop=Clock(stop_after_waits=1))
+
+    report = capture._report(tmp_path)
+    assert report is not None and report["state"] == state
+    assert said == (1 if state == "down" else 0)
+    assert connected == ([] if state == "down" else [given or "ws://127.0.0.1:9/published"])
 
 
 def ended() -> threading.Event:

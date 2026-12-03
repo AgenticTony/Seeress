@@ -25,10 +25,11 @@ from collections.abc import Callable, Iterator
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
-from seeress import activity, bodies, capture
+from seeress import activity, bodies, capture, config
 from seeress.errors import CaptureError
 
 from .cdp import Browser, listened, until
@@ -1581,3 +1582,63 @@ def test_python_m_seeress_capture_is_the_logger(
     assert "1 events written; 0 outside the schedule; 0 over the cap" in err
     assert "It last reported stopped at" in err
     assert capture.status(home).startswith("Capture is not running. It last reported stopped at ")
+
+
+def test_the_browser_gives_on_its_port_the_address_it_publishes_in_its_file(
+    browser: tuple[Browser, str],
+) -> None:
+    """The other way to the browser for a capture the system started, which macOS does
+    not let read the file: asked on the port it listens on, over loopback, the browser
+    gives the same address. Seen on 2026-12-03 on Chrome 158, the version of the one on
+    the founder's machine; not under the system's own starter, which is his to try."""
+    _, published = browser
+
+    port = urlsplit(published).port
+    assert port is not None
+
+    assert config.address_on(port) == published
+
+
+def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_settings(
+    home: Path, browser: tuple[Browser, str], site: str
+) -> None:
+    """The capture as a process, with no address given and the file refused: a folder
+    stands where the file would be, under a home of the test's own, and no process can
+    read a folder as a file. On macOS 27.2.1 the system refuses the capture it starts the
+    real file, in the same step. The settings name the port of the browser Seeress
+    started, and the capture asks it there, and records."""
+    own, address = browser
+    port = urlsplit(address).port
+    assert port is not None
+    (home / "config.toml").write_text(
+        '[capture]\ndays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]\n'
+        'from = "00:00"\nto = "24:00"\n'
+        f"port = {port}\n",
+        encoding="utf-8",
+    )
+    refused = home.parent / "a home the file is refused in"
+    (refused / "Library/Application Support/Google/Chrome/DevToolsActivePort").mkdir(parents=True)
+    tab = own.tab(f"{site}/")
+    logger = subprocess.Popen(
+        [sys.executable, "-m", "seeress.capture", "--home", str(home), "--seconds", "4"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "HOME": str(refused), "SEERESS_HOME": str(home)},
+    )
+    try:
+        listened(tab)
+        tab.click('[data-testid="save"]')
+        until(lambda: activity.read_events(home), "the click in the record", 10)
+        out, err = logger.communicate(timeout=20)
+    finally:
+        tab.close()
+        if logger.poll() is None:
+            logger.kill()
+            logger.wait()
+
+    assert logger.returncode == 0, err
+    assert out == ""
+    assert "1 events written; 0 outside the schedule; 0 over the cap" in err
+    assert "the address came from the port" in err and "IsADirectoryError" in err
+    assert "refused" not in err

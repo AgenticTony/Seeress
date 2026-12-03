@@ -5,9 +5,13 @@ ignored setting could be the one that keeps client pages away from a cloud model
 """
 
 import errno
+import http.client
+import json
 import os
 import sys
 import time
+import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -264,6 +268,178 @@ def test_personal_env_is_empty_when_macos_refuses_the_file(
     assert config.browser_env("personal") == {}
 
 
+# ------------------------------------------ the browser's address on its port ---
+
+SAID_BY_THE_BROWSER = json.dumps(
+    {
+        "Browser": "Chrome/158.0.8127.91",
+        "Protocol-Version": "1.3",
+        "webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/browser/abc-def",
+    }
+)
+
+
+def answering(text: str) -> tuple[Callable[[str], str], list[str]]:
+    """A stand-in for the ask of loopback: it answers with the text, and keeps what it was
+    asked."""
+    asked: list[str] = []
+
+    def ask(url: str) -> str:
+        asked.append(url)
+        return text
+
+    return ask, asked
+
+
+def test_the_browser_gives_its_address_to_any_process_that_asks_its_port() -> None:
+    """Chrome answers a process of this machine that asks its DevTools port what the address
+    is. So a capture the system started, which macOS does not let read the file in Chrome's
+    folder, can find the browser when the settings name the port. Seen on 2026-12-03 on a
+    Chrome 158 that Seeress started: the answer held the address the file held."""
+    ask, asked = answering(SAID_BY_THE_BROWSER)
+
+    where = config.address_on(9333, ask=ask)
+
+    assert where == "ws://127.0.0.1:9333/devtools/browser/abc-def"
+    assert asked == ["http://127.0.0.1:9333/json/version"]
+
+
+def test_the_address_under_the_name_of_this_machine_is_taken_too() -> None:
+    """Of this machine is what config.is_loopback decides, as for every door and endpoint:
+    the name of this machine is one of its addresses. The browser answers under the name it
+    was asked by, and is asked by its address."""
+    under_the_name = json.dumps({"webSocketDebuggerUrl": "ws://localhost:9333/devtools/browser/ab"})
+    ask, _ = answering(under_the_name)
+
+    assert config.address_on(9333, ask=ask) == "ws://localhost:9333/devtools/browser/ab"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("", id="nothing"),
+        pytest.param("<html>a server that is no browser</html>", id="a page"),
+        pytest.param(json.dumps({"Browser": "Chrome/158.0.8127.91"}), id="no address in it"),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://10.0.0.5:9333/devtools/browser/abc-def"}),
+            id="an address on another machine",
+        ),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:9444/devtools/browser/abc-def"}),
+            id="an address on another port",
+        ),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://example.com:9333/devtools/browser/x"}),
+            id="an address under a name",
+        ),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/page/abc-def"}),
+            id="the address of a tab, and not of the browser",
+        ),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "wss://127.0.0.1:9333/devtools/browser/abc"}),
+            id="another scheme",
+        ),
+        pytest.param(json.dumps({"webSocketDebuggerUrl": 9333}), id="a number"),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://127.0.0.1:none/devtools/browser/abc-def"}),
+            id="a port that is no number",
+        ),
+        pytest.param(
+            json.dumps({"webSocketDebuggerUrl": "ws://[::1:9333/devtools/browser/abc-def"}),
+            id="a host that is cut short",
+        ),
+        pytest.param("[]", id="a list"),
+        pytest.param('{"webSocketDebuggerUrl": "ws://127.0.0.1:9333/', id="cut short"),
+    ],
+)
+def test_what_is_not_a_browser_s_address_on_this_machine_and_port_is_no_address(
+    text: str,
+) -> None:
+    """The port is a number in a settings file, and anything on this machine can listen
+    there. The answer is used only when it is a browser's address, of this machine, on the
+    port asked: the capture is connected to nothing else."""
+    ask, _ = answering(text)
+
+    assert config.address_on(9333, ask=ask) is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), id="no text"
+        ),
+        pytest.param(http.client.RemoteDisconnected("closed without a response"), id="no response"),
+        pytest.param(http.client.BadStatusLine("garbage"), id="no HTTP in it"),
+        pytest.param(TimeoutError("timed out"), id="too slow"),
+        pytest.param(ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"), id="closed"),
+    ],
+)
+def test_when_the_port_does_not_answer_as_a_browser_does_there_is_no_address(
+    error: Exception,
+) -> None:
+    """Chrome may be on another port, or not running, or something else may listen there. The
+    capture goes on, and is refused as it was."""
+
+    def ask(url: str) -> str:
+        raise error
+
+    assert config.address_on(9333, ask=ask) is None
+
+
+class Answered:
+    """What the ask of loopback gets back from the port: a body it can read."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.reads: list[int | None] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.reads.append(size)
+        return self.body
+
+    def __enter__(self) -> "Answered":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+
+def test_the_port_is_asked_through_no_proxy_and_a_bounded_length_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A proxy named for this machine would stand between the capture and the browser. And
+    the port is a number in a settings file: what answers there is read a bounded length,
+    whatever it is."""
+    answered = Answered(SAID_BY_THE_BROWSER.encode())
+    built: list[tuple[urllib.request.BaseHandler, ...]] = []
+    build = urllib.request.build_opener
+
+    def through_no_proxy(
+        *handlers: urllib.request.BaseHandler,
+    ) -> urllib.request.OpenerDirector:
+        built.append(handlers)
+        return build(*handlers)
+
+    def opened(
+        self: urllib.request.OpenerDirector, url: str, timeout: float | None = None
+    ) -> Answered:
+        assert (url, timeout) == ("http://127.0.0.1:9333/json/version", config.ASK_SECONDS)
+        return answered
+
+    # A proxy is named, as it is on machines behind one: it must not stand in between.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9/")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9/")
+    monkeypatch.setattr(urllib.request, "build_opener", through_no_proxy)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+
+    assert config.address_on(9333) == "ws://127.0.0.1:9333/devtools/browser/abc-def"
+    given = [handler for handler in built[0] if isinstance(handler, urllib.request.ProxyHandler)]
+    assert [getattr(handler, "proxies", "not a ProxyHandler") for handler in given] == [{}]
+    assert answered.reads == [config.ANSWER_AT_MOST]
+
+
 # ------------------------------------------------------- capture settings ---
 
 
@@ -273,6 +449,7 @@ days = ["mon", "wed", "fri"]
 from = "09:00"
 to = "17:00"
 keep_days = 7
+port = 9222
 """
 
 
@@ -281,11 +458,12 @@ def test_the_capture_settings_are_read(home: Path) -> None:
 
     capture = config.load_settings().capture
 
-    assert (capture.days, capture.start, capture.end, capture.keep_days) == (
+    assert (capture.days, capture.start, capture.end, capture.keep_days, capture.port) == (
         frozenset({0, 2, 4}),
         9,
         16,
         7,
+        9222,
     )
     assert capture.schedule == activity.Schedule(frozenset({0, 2, 4}), 9, 16)
 
@@ -302,6 +480,7 @@ def test_the_capture_settings_by_default_are_monday_to_friday_eight_to_six(
         17,
         30,
     )
+    assert capture.port is None  # the file Chrome publishes is the only place looked
     from seeress import miner
 
     assert capture.schedule == activity.DEFAULT_SCHEDULE
@@ -344,6 +523,15 @@ def test_a_settings_file_without_the_capture_section_has_the_defaults(home: Path
         pytest.param('[capture]\nkeep_days = "30"\n', "'keep_days'", id="days as a text"),
         pytest.param("[capture]\nkeep_days = 2.5\n", "'keep_days'", id="days with a fraction"),
         pytest.param("[capture]\nkeep_days = true\n", "'keep_days'", id="days as true"),
+        pytest.param("[capture]\nport = 0\n", "'port' must be a port", id="no port at all"),
+        pytest.param(
+            "[capture]\nport = 65536\n", "'port' must be a port", id="a number that is no port"
+        ),
+        pytest.param('[capture]\nport = "9222"\n', "'port' must be a port", id="a port as a text"),
+        pytest.param(
+            "[capture]\nport = 9222.0\n", "'port' must be a port", id="a port that is not whole"
+        ),
+        pytest.param("[capture]\nport = true\n", "'port' must be a port", id="a port as true"),
     ],
 )
 def test_a_capture_setting_seeress_cannot_understand_is_refused(

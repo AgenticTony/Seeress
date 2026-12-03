@@ -21,17 +21,22 @@ Settings that differ per machine live in SEERESS_HOME/config.toml (by default
     from = "08:00"                                 # 08:00 when left out
     to = "18:00"                                   # 18:00 when left out
     keep_days = 30                                 # 30 when left out
+    port = 9222                                    # the port Chrome listens on, for a
+                                                   # capture the system starts (macOS)
 
 A file Seeress cannot understand raises ConfigError. It is never skipped: an ignored
 setting could be the one that keeps client pages away from a cloud model.
 """
 
+import http.client
 import ipaddress
+import json
 import os
 import re
 import sys
 import tomllib
-from collections.abc import Iterable, Mapping
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -92,6 +97,12 @@ BU_CLI = os.path.join(os.path.dirname(sys.executable), "browser-use")
 
 CHROME_PORT_FILE = Path("Library/Application Support/Google/Chrome/DevToolsActivePort")
 
+# How long the capture waits for an answer on the port the settings name, and how much
+# of the answer it reads. The port is a number in a settings file, and anything on this
+# machine may listen there.
+ASK_SECONDS = 2.0
+ANSWER_AT_MOST = 4096
+
 # The marker by which Seeress knows a browser for its own. It is a cookie of this name,
 # planted at this address and nowhere else, with a value only the door that planted it
 # knows. A browser that carries it is one Seeress started for a door, and nothing in it is
@@ -117,12 +128,18 @@ class CaptureSettings:
 
     start and end are the hours of the schedule, its first and its last. In the settings
     file the end is written as the time the capture stops, so "18:00" is an end of 17.
+
+    port is the port Chrome listens on for its DevTools, when the settings name one. The
+    browser is asked there for its address only where the file Chrome publishes it cannot
+    be read, as macOS does not let a capture it started read it (since 27.2.1, on
+    2026-12-03): see address_on.
     """
 
     days: frozenset[int] = frozenset({0, 1, 2, 3, 4})
     start: int = 8
     end: int = 17
     keep_days: int = 30
+    port: int | None = None
 
     @property
     def schedule(self) -> Schedule:
@@ -175,6 +192,53 @@ def chrome_address() -> str:
     """
     port, _, ws_path = (Path.home() / CHROME_PORT_FILE).read_text().strip().partition("\n")
     return f"ws://127.0.0.1:{port.strip()}{ws_path.strip()}"
+
+
+def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | None:
+    """The address the browser gives of itself on a port of this machine, or None.
+
+    Chrome answers any process of this machine that asks its DevTools port for
+    /json/version, and the answer holds the address the file holds (seen on 2026-12-03 on
+    a Chrome 158 that Seeress started). So a capture the system started, which macOS does
+    not let read that file, finds the browser still when the settings name the port. The
+    port is asked only from the file's refusal: the file is Chrome's word about this
+    user's own browser, where a port is a number in a settings file.
+
+    This machine alone is asked, through no proxy, and the answer is used only when it is
+    a browser's address of this machine on that port. None when nothing answers, or when
+    what answers is not that.
+    """
+    ask = ask if ask is not None else _ask_loopback
+    try:
+        said = json.loads(ask(f"http://127.0.0.1:{port}/json/version"))
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    if not isinstance(said, dict):
+        return None
+    given = said.get("webSocketDebuggerUrl")
+    if not isinstance(given, str):
+        return None
+    try:
+        parts = urlsplit(given)
+        if parts.port != port:
+            return None
+    except ValueError:  # a port in the address that is none
+        return None
+    if parts.scheme != "ws" or not is_loopback(given):
+        return None
+    if not parts.path.startswith("/devtools/browser/"):
+        return None
+    return given
+
+
+def _ask_loopback(url: str) -> str:
+    """Ask this machine, through no proxy: a named one would stand between the capture and
+    the browser, as it would for a door (seeress.env). Returns what was answered, read a
+    bounded length. Raises what the ask raises."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=ASK_SECONDS) as answer:
+        raw: bytes = answer.read(ANSWER_AT_MOST)
+    return raw.decode("utf-8")
 
 
 def browser_env(profile: str) -> dict[str, str]:
@@ -239,7 +303,7 @@ def _capture(raw: Mapping[str, object], path: Path) -> CaptureSettings:
     """The [capture] table. Every key is optional, and each is refused unless it is whole:
     a schedule with minutes in it, or a day of the week misspelt, would record at hours
     nobody chose."""
-    unknown = sorted(set(raw) - {"days", "from", "to", "keep_days"})
+    unknown = sorted(set(raw) - {"days", "from", "to", "keep_days", "port"})
     if unknown:
         raise ConfigError(f"{path}: unknown setting {unknown[0]!r}")
     days = raw.get("days", list(DAYS[:5]))
@@ -257,7 +321,26 @@ def _capture(raw: Mapping[str, object], path: Path) -> CaptureSettings:
     keep_days = raw.get("keep_days", 30)
     if isinstance(keep_days, bool) or not isinstance(keep_days, int) or keep_days < 1:
         raise ConfigError(f"{path}: 'keep_days' must be a whole number of days, 1 or more.")
-    return CaptureSettings(frozenset(DAYS.index(day) for day in days), start, stop - 1, keep_days)
+    return CaptureSettings(
+        frozenset(DAYS.index(day) for day in days),
+        start,
+        stop - 1,
+        keep_days,
+        _port(raw.get("port"), path),
+    )
+
+
+def _port(value: object, path: Path) -> int | None:
+    """The port Chrome listens on, as the [capture] table names one, or None when it names
+    none.
+
+    Refused unless it is a number a port can be. A made-up one would have the capture ask
+    the wrong port of this machine, and be refused, each time it tries."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise ConfigError(f"{path}: 'port' must be a port: a whole number from 1 to 65535.")
+    return value
 
 
 def _are_days(days: list[object]) -> bool:

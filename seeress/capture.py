@@ -1080,13 +1080,16 @@ def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
                 " Is remote debugging on in Chrome? chrome://inspect/#remote-debugging"
             )
         if state == "refused":
-            # The second way has not been tried on this machine at the time of writing. It
-            # is said as it is: a fix promised and not kept costs more than one named.
+            # The second way has not been tried on this machine at the time of writing, and
+            # the first under the system's own starter. They are said as they are: a fix
+            # promised and not kept costs more than one named.
             return (
                 f"Capture is refused since {since}: {reason}. A capture the system starts is"
-                " not allowed Chrome's folder. Letting its Python in has not been tried on"
-                " this machine: System Settings, Privacy & Security, Full Disk Access, add"
-                f" {os.path.realpath(sys.executable)}. Or start the capture from a terminal."
+                " not allowed Chrome's folder. Three ways out: name the port Chrome listens"
+                " on in the settings ([capture] port), and the browser is asked for its"
+                " address instead; let its Python in, which has not been tried on this"
+                " machine: System Settings, Privacy & Security, Full Disk Access, add"
+                f" {os.path.realpath(sys.executable)}; or start the capture from a terminal."
             )
     last = f"It last reported {state} at {since}"
     if reason is not None:
@@ -1622,6 +1625,9 @@ def run(
     debugging is off, the capture is down and nothing is connected to. When the system will
     not let this process read that file, as macOS does not let one it started, the capture
     is refused: a state of its own, because what there is to do about it is not the same.
+    Unless the settings name the port Chrome listens on ([capture] port): the browser is
+    asked its address there instead, which asks nothing of the system, and the capture
+    goes on.
     The schedule and the days kept come from the settings under home, which is the Seeress
     home when none is given.
 
@@ -1649,6 +1655,17 @@ def run(
         return _record(address, home=home, settings=settings, stop=stop, ended=ended)
 
 
+def _refused_reason(refused: OSError, port: int | None) -> str:
+    """Why the browser's address is not known: the file could not be read, and, when the
+    settings name a port, that the browser gave no address there either."""
+    said = (
+        f"The file where Chrome publishes its address could not be read ({type(refused).__name__})"
+    )
+    if port is not None:
+        said += f", and the browser gave no address on 127.0.0.1:{port}, the port of the settings"
+    return said
+
+
 def _record(
     address: str | None,
     *,
@@ -1663,26 +1680,41 @@ def _record(
     gate = Gate(home, schedule=settings.capture.schedule, status=told)
     last_error: BaseException | None = None
     last_reason: str | None = None
+    from_port = False  # whether the log has said that the address came from the port
 
     def keep() -> None:
         retention(home, settings.capture.keep_days)
 
     while not ended():
-        try:
-            where = address if address is not None else config.chrome_address()
-        except FileNotFoundError:
-            told.state("down", "Chrome publishes no address for this user")
-        except OSError as refused:
-            # The file is there, and this process may not read it. Since the update of
-            # 2026-12-02 this is what a capture the system started meets, and for a day it
-            # was said as Chrome publishing no address, with the one hint pointing at remote
-            # debugging: which was not what was wrong.
-            told.state(
-                "refused",
-                "The file where Chrome publishes its address could not be read"
-                f" ({type(refused).__name__})",
-            )
-        else:
+        where: str | None = address
+        if where is None:
+            try:
+                where = config.chrome_address()
+            except FileNotFoundError:
+                told.state("down", "Chrome publishes no address for this user")
+            except OSError as refused:
+                # The file is there, and this process may not read it. Since the update of
+                # 2026-12-02 this is what a capture the system started meets, and for a day
+                # it was said as Chrome publishing no address, with the one hint pointing at
+                # remote debugging: which was not what was wrong.
+                #
+                # A port in the settings is the way out that asks nothing of the system's
+                # privacy settings: the browser gives its address to any process of this
+                # machine that asks on it (config.address_on). The other way lets the
+                # interpreter into Chrome's folder, and with it every script it runs.
+                port = settings.capture.port
+                where = None if port is None else config.address_on(port)
+                if where is None:
+                    told.state("refused", _refused_reason(refused, port))
+                elif not from_port:
+                    logger.info(
+                        "the address came from the port %d of the settings: this process may"
+                        " not read the file where Chrome publishes it (%s)",
+                        port,
+                        type(refused).__name__,
+                    )
+                    from_port = True
+        if where is not None:
             recorder = Recorder(where, gate, keep=keep, status=told)
             recorder.start()
             while recorder.running and not ended():
@@ -1730,7 +1762,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         nargs="?",
         default=None,
         help="the browser's DevTools address, as ws://... Left out, it is read where Chrome"
-        " publishes it for this user",
+        " publishes it for this user, or, where that file cannot be read, asked of the port"
+        " the settings name",
     )
     parser.add_argument(
         "--home", type=Path, default=None, help="the Seeress home. Default: SEERESS_HOME"
