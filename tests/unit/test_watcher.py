@@ -232,6 +232,7 @@ def test_start_makes_the_agent_start_the_capture_and_prints_its_first_word(
 
     plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
     text = plist.read_text()
+    assert f"<string>{capture.interpreter()}</string>" in text
     assert "<string>-m</string><string>seeress.capture</string>" in text
     assert f"<string>--home</string><string>{config.seeress_home()}</string>" in text
     assert "seeress.watcher" not in text

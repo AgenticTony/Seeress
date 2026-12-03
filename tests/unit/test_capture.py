@@ -1654,6 +1654,7 @@ def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: 
     )
 
     line = report(tmp_path)
+    python = os.path.realpath(capture.interpreter())
 
     assert line == (
         f"Capture is refused since {TS}: The file where Chrome publishes its address could not"
@@ -1661,9 +1662,46 @@ def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: 
         " folder. Three ways out: name the port Chrome listens on in the settings ([capture]"
         " port), and the browser is asked for its address instead; let its Python in, which has"
         " not been tried on this machine: System Settings, Privacy & Security, Full Disk"
-        f" Access, add {os.path.realpath(sys.executable)}; or start the capture from a terminal."
+        f" Access, add {python}; or start the capture from a terminal."
     )
     assert "remote debugging" not in line
+
+
+def test_the_python_a_person_is_to_let_in_is_the_agent_s_and_not_the_reader_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second way out names a Python for Full Disk Access. It was the one reading the
+    status: right while the reader and the agent ran from one environment, and wrong the
+    moment they did not. It is the one the agent runs the capture with, wherever it is
+    read."""
+    monkeypatch.setattr(sys, "executable", "/an environment of another kind/python")
+    said_to_be(
+        tmp_path,
+        "refused",
+        "The file where Chrome publishes its address could not be read (PermissionError)",
+    )
+
+    line = report(tmp_path)
+
+    assert f"Full Disk Access, add {os.path.realpath(capture.interpreter())}" in line
+    assert "another kind" not in line
+
+
+def test_the_interpreter_is_the_one_of_the_environment_the_package_is_in(
+    tmp_path: Path,
+) -> None:
+    """Beside the package, in the environment that installed it, when there is one. Where
+    there is none, the one that runs now: the package is then installed in an environment
+    that is not beside it, and that one's is the Python that reads."""
+    beside = Path(capture.__file__).resolve().parent.parent / ".venv" / "bin" / "python3"
+    expected = str(beside) if os.access(beside, os.X_OK) else os.path.realpath(sys.executable)
+    assert capture.interpreter() == expected
+
+    with pytest.MonkeyPatch.context() as elsewhere:
+        elsewhere.setattr(
+            capture, "__file__", str(tmp_path / "site-packages" / "seeress" / "capture.py")
+        )
+        assert capture.interpreter() == os.path.realpath(sys.executable)
 
 
 def test_who_wrote_the_report_is_named_or_no_one(tmp_path: Path) -> None:
@@ -2665,7 +2703,7 @@ def test_when_macos_refuses_the_file_the_logger_connects_to_nothing_and_says_wha
         " port Chrome listens on in the settings ([capture] port), and the browser is asked for"
         " its address instead; let its Python in, which has not been tried on this machine:"
         " System Settings, Privacy & Security, Full Disk Access, add"
-        f" {os.path.realpath(sys.executable)}; or start the capture from a terminal."
+        f" {os.path.realpath(capture.interpreter())}; or start the capture from a terminal."
     )
 
 

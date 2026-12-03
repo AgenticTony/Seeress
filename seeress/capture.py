@@ -1076,6 +1076,21 @@ def status(home: Path | None = None, *, alive: Callable[[int], bool] = _alive) -
     return _line(_report(home if home is not None else config.seeress_home()), alive)
 
 
+def interpreter() -> str:
+    """The Python the capture runs under: the one the agent names, and the one a person is
+    to let into Chrome's folder.
+
+    It is the one of the environment this package is installed in, beside the package, when
+    there is one. So it is the same whichever Python reads. It was the one reading the status:
+    right while the reader and the agent ran from one environment, and wrong the moment they
+    did not. Where there is no environment beside the package, it is the one that runs now.
+    """
+    beside = Path(__file__).resolve().parent.parent / ".venv" / "bin" / "python3"
+    if os.access(beside, os.X_OK):
+        return str(beside)
+    return os.path.realpath(sys.executable)
+
+
 def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
     """A report in a line, as status says it."""
     if said is None:
@@ -1104,7 +1119,7 @@ def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
                 " on in the settings ([capture] port), and the browser is asked for its"
                 " address instead; let its Python in, which has not been tried on this"
                 " machine: System Settings, Privacy & Security, Full Disk Access, add"
-                f" {os.path.realpath(sys.executable)}; or start the capture from a terminal."
+                f" {os.path.realpath(interpreter())}; or start the capture from a terminal."
             )
     last = f"It last reported {state} at {since}"
     if reason is not None:

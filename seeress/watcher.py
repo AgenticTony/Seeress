@@ -223,7 +223,7 @@ def start() -> str:
     plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
     plist.parent.mkdir(parents=True, exist_ok=True)
     watch = activity.private_folder(home / "watch")
-    py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".venv", "bin", "python3"))
+    py = capture.interpreter()
     content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
