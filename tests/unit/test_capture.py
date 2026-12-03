@@ -37,6 +37,8 @@ TS = "2026-11-20T09:15:05"
 WHEN = activity.epoch(TS)
 TITLE = "a page whose title must never be written"
 QUERY = "a-query-that-must-never-be-written"
+# The kinds the listener hears, as it registers them.
+HEARD = ("click", "input", "submit", "change", "copy", "cut", "paste", "focusout")
 # A browser names a tab by thirty-two hexadecimal characters in upper case, and a context
 # by as many. An event keeps eight of a tab's, as they are written.
 T1 = "1A2B3C4D5E6F7A8B9C0D1E2F3A4B5C6D"
@@ -251,6 +253,7 @@ def test_a_tab_is_named_by_eight_characters_and_the_second_is_the_one_given() ->
         pytest.param(".selectedIndex", id="the choice of a select"),
         pytest.param(".title", id="the title of an element, which is prose"),
         pytest.param(".clipboardData", id="what is on the clipboard"),
+        pytest.param("navigator.clipboard", id="the clipboard of the browser, by a page's means"),
     ],
 )
 def test_the_listener_reads_no_property_that_holds_what_a_person_wrote(
@@ -2065,13 +2068,34 @@ def test_the_listener_takes_only_what_the_browser_did() -> None:
     assert gate in capture.LISTENER
 
 
-def test_the_listener_reads_no_property_of_an_event_but_three() -> None:
+def test_the_listener_names_an_event_nowhere_but_where_three_of_its_properties_are_read() -> None:
     """Whether the browser made it, what it was made on, and, for an input, which of the
     browser's names the edit of a field has. An event of a copy, a cut or a paste holds what
-    was copied or cut, and the listener never touches that."""
-    read = set(re.findall(r"\bevent\.([A-Za-z]+)", capture.LISTENER))
+    was copied or cut, and the listener never touches that.
 
-    assert read == {"isTrusted", "target", "inputType"}
+    The event is named only in the places below. So there is no other way to it: not by
+    brackets, not by taking its properties apart, not under another name, and not by handing
+    it on to anything. Each place is asserted to be there: one that is moved or rewritten fails
+    this as much as a new one does. What the listener says of itself in a comment is no way to
+    the event, and is not looked at."""
+    places = [
+        "const handler = (event) => {",
+        "const elementOf = (event) => {",
+        "if (!event.isTrusted) return;",
+        "work(event);",
+        "const element = event.target;",
+        "const element = elementOf(event);",
+        'if (event.inputType === "insertFromPaste" || event.inputType === "deleteByCut") return;',
+        "if (typing === event.target) typing = null;",
+    ]
+    places += [f'on("{kind}", (event) => {{' for kind in HEARD]
+
+    left = capture.LISTENER
+    for place in places:
+        assert place in left, place
+        left = left.replace(place, "")
+
+    assert "event" not in re.sub(r"//[^\n]*", "", left)
 
 
 @pytest.mark.parametrize("kind", ["copy", "cut", "paste"])

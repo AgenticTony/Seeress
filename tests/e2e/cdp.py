@@ -113,7 +113,9 @@ class Tab:
         )
         return bool(found["result"].get("value") == "boolean")
 
-    def to_listener(self, kind: str, selector: str, **said: Any) -> None:
+    def to_listener(
+        self, kind: str, selector: str, *, clipped: str | None = None, **said: Any
+    ) -> None:
         """Give the listener of the capture an event of kind, made on the first element a
         selector names, as the browser's own.
 
@@ -122,7 +124,35 @@ class Tab:
         world it runs in, with the debugger's own means, and is handed the event the browser
         would have made, with the mark a page cannot forge. The line it leaves goes the whole
         way to the record. What said names is on the event too, as the browser would have it.
+
+        What was copied, cut or pasted is given as clipped, and is on the event as the browser
+        puts it: in clipboardData, and for a paste as data. The element holds it, and it is
+        selected, as it is when a person copies or cuts. So were the listener to take the text
+        from the event, from the element or from the selection, the record would hold it, and
+        the test that gave it sees that.
         """
+        given = f", ...{json.dumps(said)}" if said else ""
+        made = f"heard[0].listener({{isTrusted: true, target{given}}});"
+        if clipped is not None:
+            text = json.dumps(clipped)
+            made = (
+                f"const text = {text};"
+                ' if (typeof target.value === "string") {'
+                " target.value = text; target.setSelectionRange(0, text.length);"
+                " } else {"
+                " target.textContent = text;"
+                " const range = document.createRange(); range.selectNodeContents(target);"
+                " const selection = window.getSelection();"
+                " selection.removeAllRanges(); selection.addRange(range);"
+                " }"
+                " const clipboardData = {"
+                ' types: ["text/plain"], files: [],'
+                ' items: [{kind: "string", type: "text/plain",'
+                " getAsString: (work) => work(text)}],"
+                ' getData: (type) => type === "text/plain" ? text : ""'
+                "};"
+                f"heard[0].listener({{isTrusted: true, target, clipboardData, data: text{given}}});"
+            )
         found = self.call(
             "Runtime.evaluate",
             {
@@ -135,8 +165,7 @@ class Tab:
                     f" if (!heard) throw new Error('the capture listens for no {kind}');"
                     f" const target = document.querySelector({json.dumps(selector)});"
                     " if (!target) throw new Error('no element for the selector');"
-                    " heard[0].listener({isTrusted: true, target, ..."
-                    f"{json.dumps(said)}}}); }})()"
+                    f" {made} }})()"
                 ),
             },
         )

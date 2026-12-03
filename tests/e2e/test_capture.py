@@ -467,6 +467,9 @@ def test_the_page_s_own_scripts_can_neither_see_the_listener_nor_report_in_its_p
 
 # What a person types into a field after a paste. None of it is ever in the record.
 AFTER_PASTE = "Rw3-amber-heron-5T"
+# What a person copies, cuts or pastes. The browser hands it with the event, and the listener
+# never reads it: none of it is ever in the record.
+CLIPPED = "Hm4-slate-curlew-8B"
 
 
 @pytest.mark.parametrize(
@@ -484,16 +487,18 @@ def test_a_paste_into_a_field_is_one_line_and_no_line_for_the_change_it_made(
     the field, an input. The first is a line, with the element and the kind of the field. The
     second is not: a paste into a field is one event.
 
-    What is typed into the field after the paste is another thing, and is a line, as any
-    input is."""
+    The browser hands what was pasted with the event, and the field holds it. None of it is in
+    the record. What is typed into the field after the paste is another thing, and is a line,
+    as any input is."""
     own, address = browser
     recording = record_on(home, address)
     tab = own.tab(f"{site}/")
     try:
         listened(tab)
         selector = f'input[name="{name}"]'
-        tab.to_listener("paste", selector)
+        tab.to_listener("paste", selector, clipped=CLIPPED)
         (pasted,) = until(lambda: recording.of_kind("paste"), "a paste event", 10)
+        nothing_of(CLIPPED, recording.written())
 
         assert pasted.action == activity.Action("paste", "input", selector, field)
         tab.to_listener("input", selector, inputType="insertFromPaste")
@@ -503,6 +508,7 @@ def test_a_paste_into_a_field_is_one_line_and_no_line_for_the_change_it_made(
         tab.type_text(AFTER_PASTE, selector)
         until(lambda: len(recording.of_kind("input")) == 1, "an input after the paste", 10)
         assert recording.kinds() == ["navigate", "paste", "input"]
+        nothing_of(CLIPPED, recording.written())
         nothing_of(AFTER_PASTE, recording.written())
     finally:
         tab.close()
@@ -513,19 +519,22 @@ def test_a_cut_from_a_field_is_one_line_and_no_line_for_the_change_it_made(
     home: Path, browser: tuple[Browser, str], site: str
 ) -> None:
     """A cut is said twice too: as a cut, and as the change it made in the field. A field that
-    was cut from and never typed into has one line, and it is the cut's."""
+    was cut from and never typed into has one line, and it is the cut's. The browser hands
+    what was cut with the event, and the field held it. None of it is in the record."""
     own, address = browser
     recording = record_on(home, address)
     tab = own.tab(f"{site}/")
     try:
         listened(tab)
-        tab.to_listener("cut", 'input[name="query"]')
+        tab.to_listener("cut", 'input[name="query"]', clipped=CLIPPED)
         tab.to_listener("input", 'input[name="query"]', inputType="deleteByCut")
         (cut,) = until(lambda: recording.of_kind("cut"), "a cut event", 10)
+        nothing_of(CLIPPED, recording.written())
         waited_a_moment()
 
         assert cut.action == activity.Action("cut", "input", 'input[name="query"]', "text")
         assert recording.kinds() == ["navigate", "cut"]
+        nothing_of(CLIPPED, recording.written())
     finally:
         tab.close()
         recording.stop()
@@ -533,19 +542,21 @@ def test_a_cut_from_a_field_is_one_line_and_no_line_for_the_change_it_made(
 
 def test_a_copy_leaves_one_line(home: Path, browser: tuple[Browser, str], site: str) -> None:
     """A copy is made on a selection as often as in a field. The element is the one the browser
-    says it was made on, and it is no field. What was copied is never read, and so never
-    written."""
+    says it was made on, and it is no field. What was copied is selected in it, the browser
+    hands it with the event, and it is never read: none of it is in the record."""
     own, address = browser
     recording = record_on(home, address)
     tab = own.tab(f"{site}/")
     try:
         listened(tab)
-        tab.to_listener("copy", "#box")
+        tab.to_listener("copy", "#box", clipped=CLIPPED)
         (copied,) = until(lambda: recording.of_kind("copy"), "a copy event", 10)
+        nothing_of(CLIPPED, recording.written())
         waited_a_moment()
 
         assert copied.action == activity.Action("copy", "div", 'div[id="box"]', "other")
         assert recording.kinds() == ["navigate", "copy"]
+        nothing_of(CLIPPED, recording.written())
         assert TITLE not in recording.written()
     finally:
         tab.close()
