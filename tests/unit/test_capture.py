@@ -3150,6 +3150,7 @@ def test_when_the_system_has_no_lock_to_give_the_capture_records_as_it_did(
         ("connected", None),
         ("down", "Chrome publishes no address for this user"),
         ("refused", "The file where Chrome publishes its address could not be read"),
+        ("failed", "KeyError: 'targetId'"),
     ],
 )
 def test_a_capture_that_runs_and_holds_no_lock_is_named(
@@ -3158,16 +3159,22 @@ def test_a_capture_that_runs_and_holds_no_lock_is_named(
     """A capture takes the lock of the home before it writes anything, and lets it go when it
     ends. One that says it is running, then, and leaves the lock free, runs on code from
     before there was a lock: one started by hand before the swap. Its report is the answer,
-    for the starter of the agent to refuse beside it."""
+    for the starter of the agent to refuse beside it.
+
+    One that has failed is running all the same: it tries again five seconds later, and
+    connected then, it would record beside the agent's, every event twice. It was left out of
+    the states that are named."""
     said = said_to_be(tmp_path, state, reason, events=7, last_event=TS)
 
     assert capture.without_the_lock(tmp_path) == said
 
 
-@pytest.mark.parametrize("state", ["stopped", "failed"])
+@pytest.mark.parametrize("state", ["stopped"])
 def test_a_capture_that_has_ended_is_not_named(tmp_path: Path, state: str) -> None:
     """Ended is ended, whoever runs under its number since. Only a capture that says it is
-    running stops the starter."""
+    running stops the starter. Failed is not ended, and is named with the running states:
+    written here with no reason, as it was, the report was no report, and the question was
+    never asked."""
     said_to_be(tmp_path, state, None, events=7, last_event=TS)
 
     assert capture.without_the_lock(tmp_path) is None

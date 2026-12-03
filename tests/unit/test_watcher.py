@@ -515,28 +515,30 @@ def test_start_names_an_absolute_home_whatever_folder_it_runs_from(
     assert f"Its log: {named / 'watch' / 'logger.log'}" in answer
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"), [("connected", None), ("failed", "KeyError: 'targetId'")]
+)
 def test_start_changes_nothing_while_a_capture_that_holds_no_lock_is_running(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str | None
 ) -> None:
     """A capture started by hand before the swap takes no lock: there was none to take. The
     agent's would have taken the free lock and recorded beside it, every event twice, and
     each would have overwritten the other's report. The starter asks first, and changes
-    nothing while that one runs."""
+    nothing while that one runs. One that has failed runs all the same, and tries again: it
+    was not named, and the starter went on."""
     commands: list[list[str]] = []
     record_launchctl(monkeypatch, commands)
     plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
     plist.parent.mkdir(parents=True)
     plist.write_text("<plist/>")
-    capture.write_status(
-        config.seeress_home(), "connected", None, events=9, last_event=None, now=WHEN
-    )
+    capture.write_status(config.seeress_home(), state, reason, events=9, last_event=None, now=WHEN)
 
     answer = watcher.start()
 
     assert commands == []
     assert plist.read_text() == "<plist/>"
     assert not plist.with_name(f"{plist.name}.new").exists()
-    assert answer == HOLDS_NO_LOCK
+    assert answer == HOLDS_NO_LOCK.replace("connected since", f"{state} since")
 
 
 def test_start_changes_nothing_and_says_so_when_the_lock_cannot_be_asked(

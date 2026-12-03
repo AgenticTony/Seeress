@@ -1170,8 +1170,9 @@ def reported_by(home: Path) -> int | None:
 
 
 # What a capture says while its process keeps running: it records, or waits for the browser,
-# or for what would let it read the browser's address.
-RUNNING = ("connected", "down", "refused")
+# or for what would let it read the browser's address, or has failed and tries again. Failed
+# is not ended: the loop that wrote it goes on, five seconds later.
+RUNNING = ("connected", "down", "refused", "failed")
 
 
 def without_the_lock(home: Path, *, alive: Callable[[int], bool] = _alive) -> dict[str, Any] | None:
