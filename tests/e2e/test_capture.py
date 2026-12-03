@@ -71,6 +71,13 @@ FRAME = """<!doctype html><title>A frame</title>
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        if self.path.startswith("/redirect"):
+            # Answered with a redirect to another page of this site, as a page's script may ask.
+            self.send_response(302)
+            self.send_header("Location", "/arrived")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         page = FRAME.encode("utf-8") if self.path.startswith("/frame") else PAGE.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -703,6 +710,52 @@ def test_a_navigation_leaves_one_line_and_the_title_is_in_no_line(
         (event,) = until(lambda: recording.of_kind("click"), "a click event", 10)
         assert (event.site, event.path) == ("127.0.0.1", "/second")
         assert recording.events() == [first, second, event]
+    finally:
+        tab.close()
+        recording.stop()
+
+
+def test_a_page_a_tab_is_sent_to_by_its_own_script_leaves_a_line_as_any_page_does(
+    home: Path, browser: tuple[Browser, str], site: str
+) -> None:
+    """The capture does not ask what started a navigation: a line is written for each page a
+    tab goes to, whoever sent the tab there. A page's script sets `location`, asks
+    `history.pushState` for another path, and is answered by a redirect. Each leaves one
+    line, with the query and the fragment left out, and no line says who sent the tab. A
+    page can so put a path of its own choosing in the record, as a link of its own can."""
+    own, address = browser
+    recording = record_on(home, address)
+    tab = own.tab(f"{site}/")
+    try:
+        listened(tab)
+        (opened,) = recording.events()
+        assert (opened.kind, opened.path) == ("navigate", "/")
+
+        def lines(count: int, what: str) -> list[activity.Event]:
+            """The record once it holds count events: waited for, as a navigation takes a moment."""
+            until(lambda: len(recording.events()) == count, what, 10)
+            return recording.events()
+
+        tab.run("location.href = '/by-location?token=hidden#top'")
+        lines(2, "the line for the page a script set the location to")
+        listened(tab)
+        tab.run("history.pushState({}, '', '/by-push-state')")
+        lines(3, "the line for the path a script pushed")
+        tab.run("location.href = '/redirect'")
+        lines(4, "the line for the page a redirect brought the tab to")
+        listened(tab)
+
+        found = recording.events()
+        assert [(event.kind, event.path, event.action) for event in found] == [
+            ("navigate", "/", None),
+            ("navigate", "/by-location", None),
+            ("navigate", "/by-push-state", None),
+            ("navigate", "/arrived", None),
+        ]
+        assert {event.target for event in found} == {tab.id[:8]}
+        written = recording.written()
+        nothing_of("token=hidden", written)
+        assert TITLE not in written
     finally:
         tab.close()
         recording.stop()
