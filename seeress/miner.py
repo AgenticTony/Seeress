@@ -655,7 +655,8 @@ def gaps(
 ) -> list[Gap]:
     """What the record is missing, oldest first.
 
-    Every outage is returned whole, inside the schedule or not, as a gap of "down". A hole
+    Every outage is returned, inside the schedule or not, as a gap of "down", and none of
+    them past now. A hole
     between two events longer than gap, and the time from the last event to now, are
     returned as gaps of "silent": one per day, with every outage taken out and only the
     part inside the schedule kept.
@@ -666,10 +667,17 @@ def gaps(
     returned, as a gap of 0 minutes, but it took no second from the silence around it.
 
     A moment later than now is not read. A clock set back can leave one in the record, and
-    no hole runs past now: before, one ran to that moment, and the minutes with no data came
-    to more than the schedule holds.
+    no hole and no outage runs past now: before, a hole ran to that moment and an outage
+    was returned whole, and the minutes with no data came to more than the schedule holds.
     """
-    down = sorted((outage for outage in outages if not outage.empty), key=lambda o: o.start)
+    down = sorted(
+        (
+            Interval(outage.start, min(outage.end, now))
+            for outage in outages
+            if not outage.empty and outage.start < now
+        ),
+        key=lambda o: o.start,
+    )
     found = [_gap(outage.start, outage.end, "down") for outage in down]
     took = [outage for outage in down if outage.end > outage.start]
     moments = sorted({when for when, _ in _placed(events) if when <= now})

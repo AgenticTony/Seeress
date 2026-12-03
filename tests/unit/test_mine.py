@@ -907,6 +907,30 @@ def test_an_outage_outside_the_schedule_hours_is_no_data(tmp_path: Path) -> None
     assert no_data(mine.mine(tmp_path, ask=None, now=NOW)) == before
 
 
+def test_an_outage_that_is_not_over_by_now_is_listed_as_ending_at_now(tmp_path: Path) -> None:
+    """The period runs from the first sitting to now, noon on Friday. An outage the record
+    says ran from ten to two is listed as two hours and not four: the time past now has not
+    happened. The minutes with no data ended at now already; the line of the gap did not."""
+    week(tmp_path)
+    write(tmp_path, "spike-20261120.jsonl", *an_outage(FRIDAY, "10:00:00", "14:00:00"))
+
+    report = mine.mine(tmp_path, ask=None, now=NOW)
+
+    assert f"  {at(FRIDAY, '10:00:00')} to 12:00:00  120 min  the logger was down" in report
+    assert f"  {at(FRIDAY, '09:02:01')} to 10:00:00   58 min  nothing was written" in report
+    assert "to 14:00:00" not in report
+
+
+def test_an_outage_that_began_after_now_is_not_listed(tmp_path: Path) -> None:
+    """Nothing of it has happened by now."""
+    week(tmp_path)
+    write(tmp_path, "spike-20261120.jsonl", *an_outage(FRIDAY, "13:00:00", "13:10:00"))
+
+    report = mine.mine(tmp_path, ask=None, now=NOW)
+
+    assert "the logger was down" not in report
+
+
 def test_a_proposal_set_aside_after_its_goal_was_written_still_shows_the_user_s_words(
     tmp_path: Path,
 ) -> None:

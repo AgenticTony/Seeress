@@ -788,6 +788,36 @@ def test_no_gap_runs_past_now_when_the_record_holds_a_moment_after_it() -> None:
     assert found == [miner.Gap(at(TUESDAY, "10:00:01"), at(TUESDAY, "12:00:00"), 120, "silent")]
 
 
+def test_no_outage_runs_past_now_when_the_record_holds_one_after_it() -> None:
+    """As for a hole. An outage the record says began before now and ended after it is no
+    data up to now and no further. Before, it was returned whole, and the minutes with no
+    data came to more than the time there has been."""
+    events = [visit("a", at(TUESDAY, "10:00:00"))]
+    outages = [span(at(TUESDAY, "11:00:00"), at(TUESDAY, "14:00:00"))]
+
+    found = miner.gaps(events, outages, now=activity.epoch(at(TUESDAY, "12:00:00")))
+
+    assert found == [
+        miner.Gap(at(TUESDAY, "10:00:01"), at(TUESDAY, "11:00:00"), 60, "silent"),
+        miner.Gap(at(TUESDAY, "11:00:00"), at(TUESDAY, "12:00:00"), 60, "down"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("13:00:00", "13:10:00"), ("12:00:00", "13:10:00")],
+    ids=["after now", "at now"],
+)
+def test_an_outage_that_began_after_now_is_no_gap(start: str, end: str) -> None:
+    """Nothing of it has happened by now. The hole it lies in is not cut by it either."""
+    events = [visit("a", at(TUESDAY, "10:00:00"))]
+    outages = [span(at(TUESDAY, start), at(TUESDAY, end))]
+
+    found = miner.gaps(events, outages, now=activity.epoch(at(TUESDAY, "12:00:00")))
+
+    assert found == [miner.Gap(at(TUESDAY, "10:00:01"), at(TUESDAY, "12:00:00"), 120, "silent")]
+
+
 def test_a_hole_no_longer_than_the_session_gap_is_none() -> None:
     events = [visit("a", at(TUESDAY, "10:00:00")), visit("a", at(TUESDAY, "10:30:00"))]
 
