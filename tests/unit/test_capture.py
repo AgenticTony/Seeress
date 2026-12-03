@@ -1672,9 +1672,16 @@ def test_the_python_a_person_is_to_let_in_is_the_agent_s_and_not_the_reader_s(
 ) -> None:
     """The second way out names a Python for Full Disk Access. It was the one reading the
     status: right while the reader and the agent ran from one environment, and wrong the
-    moment they did not. It is the one the agent runs the capture with, wherever it is
-    read."""
+    moment they did not. It is the one the agent runs the capture with, wherever it is read:
+    the environment beside the package. That one is made here, so the test says the same
+    from a checkout and from a copy without it, where the one that runs is named, as it
+    should be."""
     monkeypatch.setattr(sys, "executable", "/an environment of another kind/python")
+    monkeypatch.setattr(capture, "__file__", str(tmp_path / "a package" / "capture.py"))
+    beside = tmp_path / ".venv" / "bin"
+    beside.mkdir(parents=True)
+    (beside / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (beside / "python3").chmod(0o755)
     said_to_be(
         tmp_path,
         "refused",
@@ -1683,6 +1690,7 @@ def test_the_python_a_person_is_to_let_in_is_the_agent_s_and_not_the_reader_s(
 
     line = report(tmp_path)
 
+    assert capture.interpreter() == str(beside / "python3")
     assert f"Full Disk Access, add {os.path.realpath(capture.interpreter())}" in line
     assert "another kind" not in line
 
