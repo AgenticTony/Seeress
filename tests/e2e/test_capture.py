@@ -1056,8 +1056,8 @@ def test_a_fault_of_the_capture_s_own_is_kept_and_said(
     assert raised == []  # nothing raised on the thread
     assert str(recorder.error) == "a fault of the capture's own"
     assert capture.status(home) == (
-        f"Capture is not running. It last reported failed at {said(home)['since']}:"
-        " RuntimeError: a fault of the capture's own."
+        f"Capture has failed since {said(home)['since']}: RuntimeError: a fault of the"
+        " capture's own. It tries again every 5 seconds."
     )
 
 
@@ -1610,14 +1610,18 @@ def test_the_browser_gives_on_its_port_the_address_it_publishes_in_its_file(
     assert config.address_on(port) == published
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="the file must be one this process may not read: not on Windows, and not as root",
+)
 def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_settings(
     home: Path, browser: tuple[Browser, str], site: str
 ) -> None:
-    """The capture as a process, with no address given and the file refused: a folder
-    stands where the file would be, under a home of the test's own, and no process can
-    read a folder as a file. On macOS 27.2.1 the system refuses the capture it starts the
-    real file, in the same step. The settings name the port of the browser Seeress
-    started, and the capture asks it there, and records."""
+    """The capture as a process, with no address given and the file refused: the file is
+    there, under a home of the test's own, and may be read by no one. On macOS 27.2.1 the
+    system refuses the capture it starts the real file, in the same step, with the same
+    error. The settings name the port of the browser Seeress started, and the capture asks
+    it there, and records."""
     own, address = browser
     port = urlsplit(address).port
     assert port is not None
@@ -1628,7 +1632,10 @@ def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_s
         encoding="utf-8",
     )
     refused = home.parent / "a home the file is refused in"
-    (refused / "Library/Application Support/Google/Chrome/DevToolsActivePort").mkdir(parents=True)
+    published = refused / "Library/Application Support/Google/Chrome/DevToolsActivePort"
+    published.parent.mkdir(parents=True)
+    published.write_text("9222\n/devtools/browser/none\n", encoding="utf-8")
+    published.chmod(0o000)
     tab = own.tab(f"{site}/")
     logger = subprocess.Popen(
         [sys.executable, "-m", "seeress.capture", "--home", str(home), "--seconds", "4"],
@@ -1651,7 +1658,7 @@ def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_s
     assert logger.returncode == 0, err
     assert out == ""
     assert "1 events written; 0 outside the schedule; 0 over the cap" in err
-    assert "the address came from the port" in err and "IsADirectoryError" in err
+    assert "the address came from the port" in err and "PermissionError" in err
     assert "refused" not in err
 
 

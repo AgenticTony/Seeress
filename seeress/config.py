@@ -245,16 +245,18 @@ def browser_env(profile: str) -> dict[str, str]:
     """The browser address for a door that attaches to a browser it did not start.
 
     personal: the user's own Chrome, at the address it publishes; read it and pass it to the
-    browser tool explicitly. When it cannot be read, for either reason, the door is given no
-    address: the browser tool finds a browser of its own, or none. It is never given one
+    browser tool explicitly. When it cannot be read, for whatever reason, the door is given
+    no address: the browser tool finds a browser of its own, or none. It is never given one
     that was made up.
     """
     if PROFILES[profile].browser != "chrome":
         return {}
     try:
         address = chrome_address()
-    except OSError:
-        return {}  # Chrome is not running, publishes nothing, or is not this process's to read
+    except (OSError, UnicodeDecodeError):
+        # Chrome is not running, publishes nothing, is not this process's to read, or
+        # publishes what is not text.
+        return {}
     return {"BU_CDP_WS": address}
 
 

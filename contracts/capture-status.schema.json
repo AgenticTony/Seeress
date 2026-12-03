@@ -13,7 +13,7 @@
     },
     "state": {
       "type": "string",
-      "description": "connected, stopped, down, refused or failed: what the capture writes of itself. The command says recording for connected. Down is when Chrome publishes no address; refused is when the system will not let the capture read where Chrome publishes it. A reader that meets a state it does not know shows it as it is"
+      "description": "connected, stopped, down, refused or failed: what the capture writes of itself. The command says recording for connected. Down is when Chrome publishes no address, or when the connection to the browser ended; refused is when the system will not let the capture read where Chrome publishes it; failed is when the capture ended with an error, or where Chrome publishes its address could be read and could not be. A reader that meets a state it does not know shows it as it is"
     },
     "reason": {
       "type": ["string", "null"],

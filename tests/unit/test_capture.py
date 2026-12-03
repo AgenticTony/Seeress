@@ -2715,6 +2715,62 @@ def test_when_macos_refuses_the_file_the_logger_connects_to_nothing_and_says_wha
     )
 
 
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        pytest.param(IsADirectoryError(errno.EISDIR, "Is a directory"), id="a folder"),
+        pytest.param(OSError(errno.EIO, "Input/output error"), id="a disk"),
+        pytest.param(
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), id="no text"
+        ),
+    ],
+)
+def test_an_address_file_that_may_be_read_and_cannot_be_is_failed_and_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unreadable: Exception
+) -> None:
+    """Refused is when the system will not let this process read where Chrome publishes its
+    address, and what it says is about what to let in. A file this process may read, and
+    could not be, is none of that: said refused, it sent the person to the privacy settings
+    for a fault that was not there, and the port of the settings was asked for a capture
+    that had no need of it. It is failed, with what the system said, and the port is not
+    asked."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("nothing must be connected to")
+
+    def asked(port: int) -> str | None:
+        raise AssertionError("the port is asked only from a refusal")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", raises(unreadable))
+    monkeypatch.setattr(config, "address_on", asked)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+
+    assert capture.run(home=tmp_path, stop=Clock(stop_after_waits=1)) == 1
+
+    said = capture._report(tmp_path)
+    assert said is not None
+    assert said["state"] == "failed"
+    assert said["reason"] == (
+        "The file where Chrome publishes its address could not be read"
+        f" ({type(unreadable).__name__})"
+    )
+
+
+def test_a_capture_that_has_failed_and_is_running_says_that_it_tries_again(
+    tmp_path: Path,
+) -> None:
+    """A fault ends a capture, and the logger goes on: it waits and connects again. Its
+    report says failed while its process runs. Said "not running", the person was sent to
+    look for a capture that was recording again a moment later."""
+    said = said_to_be(tmp_path, "failed", "OSError: nothing listens on 9")
+
+    assert capture.status(tmp_path) == (
+        f"Capture has failed since {said['since']}: OSError: nothing listens on 9."
+        " It tries again every 5 seconds."
+    )
+
+
 PORT_IN_THE_SETTINGS = "[capture]\nport = 9333\n"
 FROM_THE_PORT = "ws://127.0.0.1:9333/devtools/browser/asked-for"
 THE_PORT_LINE = (

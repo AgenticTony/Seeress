@@ -212,6 +212,21 @@ def test_personal_env_is_empty_when_chrome_publishes_nothing(home: Path) -> None
     assert config.browser_env("personal") == {}
 
 
+def test_personal_env_is_empty_when_chrome_publishes_what_is_not_text(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is read as text, and what is not text ends the reading with an error that is
+    no error of the system. A door was ended by a traceback for it, where for a file it may
+    not read it is given no address."""
+
+    def not_text() -> str:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(config, "chrome_address", not_text)
+
+    assert config.browser_env("personal") == {}
+
+
 def test_client_env_is_empty_even_when_chrome_is_running(home: Path) -> None:
     port_file = home / PORT_FILE
     port_file.parent.mkdir(parents=True)

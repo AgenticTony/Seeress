@@ -1068,10 +1068,10 @@ def status(home: Path | None = None, *, alive: Callable[[int], bool] = _alive) -
     """What the capture says of itself under home, in a line for a person.
 
     With no report the capture has never run here. While its process lives, a capture that
-    is recording says since when and how much, one that is down says since when and why, and
-    one that is refused says since when, why, and what there is to do about it. Any other
-    report, and any report whose process is gone, says the capture is not running, and what
-    it last said.
+    is recording says since when and how much, one that is down says since when and why, one
+    that is refused says since when, why, and what there is to do about it, and one that has
+    failed says since when, why, and that it tries again. Any other report, and any report
+    whose process is gone, says the capture is not running, and what it last said.
     """
     return _line(_report(home if home is not None else config.seeress_home()), alive)
 
@@ -1108,6 +1108,11 @@ def _line(said: dict[str, Any] | None, alive: Callable[[int], bool]) -> str:
             return (
                 f"Capture is down since {since}: {reason}."
                 " Is remote debugging on in Chrome? chrome://inspect/#remote-debugging"
+            )
+        if state == "failed":
+            return (
+                f"Capture has failed since {since}: {reason}."
+                f" It tries again every {RETRY_SECONDS:g} seconds."
             )
         if state == "refused":
             # The second way has not been tried on this machine at the time of writing, and
@@ -1775,7 +1780,7 @@ def _record(
                 where = config.chrome_address()
             except FileNotFoundError:
                 told.state("down", "Chrome publishes no address for this user")
-            except OSError as refused:
+            except PermissionError as refused:
                 # The file is there, and this process may not read it. Since the update of
                 # 2026-12-02 this is what a capture the system started meets, and for a day
                 # it was said as Chrome publishing no address, with the one hint pointing at
@@ -1797,6 +1802,14 @@ def _record(
                         type(refused).__name__,
                     )
                     from_port = True
+            except (OSError, UnicodeDecodeError) as unreadable:
+                # This process may read the file, and could not be: not a question of what
+                # the system lets it, and the advice of a refusal would point the wrong way.
+                told.state(
+                    "failed",
+                    "The file where Chrome publishes its address could not be read"
+                    f" ({type(unreadable).__name__})",
+                )
         if where is not None:
             recorder = Recorder(where, gate, keep=keep, status=told)
             recorder.start()
