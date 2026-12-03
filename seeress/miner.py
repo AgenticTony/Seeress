@@ -498,6 +498,12 @@ def _is_identifier(segment: str) -> bool:
 CONSIDERED_AT_MOST = 2_000
 
 
+def _closed(holding: Mapping[str, int], sitters: int) -> frozenset[str]:
+    """The sites that every sitting among sitters holds. The sittings that hold all of them
+    are exactly sitters."""
+    return frozenset(site for site, holds in holding.items() if holds & sitters == sitters)
+
+
 def clusters(
     sittings: Sequence[Session], days: int = 3, *, considered_at_most: int = CONSIDERED_AT_MOST
 ) -> list[Candidate]:
@@ -520,7 +526,8 @@ def clusters(
     same sittings, which is what keeps a month of record from asking after every set there
     could be.
 
-    Raises MiningError when the search holds more than considered_at_most sets at once.
+    Raises MiningError when the search holds more than considered_at_most sets at once, looked
+    at as each set is held: the level that crosses the line is not searched whole.
     """
     if not sittings:
         return []
@@ -539,20 +546,28 @@ def clusters(
     def found_often_enough(sitters: int) -> bool:
         return sum(1 for day in day_bits if day & sitters) >= days
 
-    def closed(sitters: int) -> frozenset[str]:
-        """The sites that every sitting among sitters holds. The sittings that hold all of
-        them are exactly sitters."""
-        return frozenset(site for site, holds in holding.items() if holds & sitters == sitters)
-
     # What is held: each closed set with the bits of the sittings that hold it, and the
     # largest so far.
+    def take(whole: frozenset[str]) -> None:
+        """Hold the set, and stop the search as soon as it holds more than it may. Looked at
+        after a level instead, the level that crossed the line was searched whole, and on a
+        record made to be wide that took a hundred seconds (2026-12-03: 200 sites by 200,
+        every pair on three days)."""
+        seen.add(whole)
+        if len(seen) > considered_at_most:
+            raise SearchStopped(
+                f"too many sets of sites come back together in this record: the search held"
+                f" more than {considered_at_most}, and was stopped. Mine fewer hours:"
+                " seeress mine --hours 168"
+            )
+
     level: list[tuple[frozenset[str], int]] = []
     seen: set[frozenset[str]] = set()
     for sitters in sorted(holding.values()):
         if found_often_enough(sitters):
-            whole = closed(sitters)
+            whole = _closed(holding, sitters)
             if len(whole) <= MOST_SITES and whole not in seen:
-                seen.add(whole)
+                take(whole)
                 level.append((whole, sitters))
     largest: list[tuple[frozenset[str], int]] = []
     while level:
@@ -564,19 +579,13 @@ def clusters(
                 if site in whole or not found_often_enough(then):
                     continue
                 added = True
-                grown = closed(then)
+                grown = _closed(holding, then)
                 if len(grown) <= MOST_SITES and grown not in seen:
-                    seen.add(grown)
+                    take(grown)
                     following.append((grown, then))
             if not added:
                 largest.append((whole, sitters))
         level = following
-        if len(seen) > considered_at_most:
-            raise SearchStopped(
-                f"too many sets of sites come back together in this record: the search held"
-                f" more than {considered_at_most}, and was stopped. Mine fewer hours:"
-                " seeress mine --hours 168"
-            )
     # A site on its own was only the first step towards a pair.
     return by_strength(
         [

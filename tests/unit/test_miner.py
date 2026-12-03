@@ -8,7 +8,7 @@ The model is always a fake that answers with one text.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 import pytest
@@ -1234,6 +1234,65 @@ def test_the_search_for_clusters_stops_and_says_so_when_there_are_too_many() -> 
         miner.clusters(sittings, considered_at_most=2)
 
     assert len(miner.clusters(sittings, considered_at_most=3)) == 3
+
+
+def count_closures(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the times the search for clusters closes a set."""
+    closed = miner._closed
+    calls = [0]
+
+    def counting(holding: Mapping[str, int], sitters: int) -> frozenset[str]:
+        calls[0] += 1
+        return closed(holding, sitters)
+
+    monkeypatch.setattr(miner, "_closed", counting)
+    return calls
+
+
+def sitting_of(day: str, *sites: str) -> miner.Session:
+    """A sitting of one visit to each site, a minute apart from nine. The search for clusters
+    is given sittings as they are, and cuts nothing."""
+    events = tuple(visit(site, at(day, f"09:{minute:02d}:00")) for minute, site in enumerate(sites))
+    return miner.Session(events, day, 9, events[0].ts, events[-1].ts)
+
+
+def test_the_search_stops_as_soon_as_it_holds_more_than_it_may(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound is looked at where a set is held, and not after a whole level. Looked at
+    after, the level that crossed the line was searched whole: on a record made to be wide
+    (200 sites by 200, every pair on three days) the search closed 80,400 times before it
+    stopped, in a hundred seconds (2026-12-03).
+
+    Twelve sites, each on its own on three days. The first level holds them one by one, and
+    the search may hold ten: it stops on the eleventh, having closed eleven times. The level
+    searched whole would be twelve."""
+    sites = [f"s{number:02d}" for number in range(12)]
+    sittings = [sitting_of(day, site) for day in THREE_DAYS for site in sites]
+    closures = count_closures(monkeypatch)
+
+    with pytest.raises(MiningError, match="too many sets of sites"):
+        miner.clusters(sittings, considered_at_most=10)
+
+    assert closures == [11]
+
+
+def test_the_level_that_crosses_the_line_is_not_searched_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three sites of one kind with three of another, every pair on three days. The first
+    level holds the six single sites. In the second each is closed with the three of the
+    other kind, eighteen closures, and nine pairs are held. The search may hold seven, so it
+    stops inside the level, whichever site's turn comes first. Searched whole, as it was, it
+    closed twenty-four times before it stopped."""
+    left, right = ("a0", "a1", "a2"), ("b0", "b1", "b2")
+    sittings = [sitting_of(day, x, y) for day in THREE_DAYS for x in left for y in right]
+    closures = count_closures(monkeypatch)
+
+    with pytest.raises(MiningError, match="too many sets of sites"):
+        miner.clusters(sittings, considered_at_most=7)
+
+    assert closures[0] < 24
 
 
 def test_the_next_midnight_is_found_by_the_calendar_and_not_by_the_clock() -> None:
