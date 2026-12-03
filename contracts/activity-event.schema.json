@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "seeress://contracts/activity-event",
   "title": "Activity event",
-  "description": "One thing a person did in their browser, as everything that reads the activity record sees it. read_events in seeress/activity.py makes an event from a line of the record, and Event.parse there reads one back. An event is a site, a path with no query and no fragment, a kind, a tab and a second. For a click, an input, a submit and a select it may also carry an action, which says what was done in the page and never what a field held. It carries no page title, no typed text, no query, no fragment and no full URL. What reaches a model is the site, the hour, counts and the kinds of the steps of a task: a path and an element are shown to the person and never sent.",
+  "description": "One thing a person did in their browser, as everything that reads the activity record sees it. read_events in seeress/activity.py makes an event from a line of the record, and Event.parse there reads one back. An event is a site, a path with no query and no fragment, a kind, a tab and a second. For a click, an input, a submit, a select, a copy, a cut and a paste it may also carry an action, which says what was done in the page and never what a field held, nor what was copied, cut or pasted. It carries no page title, no typed text, no query, no fragment and no full URL. What reaches a model is the site, the hour, counts and the kinds of the steps of a task: a path and an element are shown to the person and never sent.",
   "type": "object",
   "properties": {
     "v": {
@@ -17,7 +17,7 @@
     },
     "kind": {
       "type": "string",
-      "enum": ["navigate", "focus", "click", "input", "submit", "select"],
+      "enum": ["navigate", "focus", "click", "input", "submit", "select", "copy", "cut", "paste"],
       "description": "What happened"
     },
     "site": {
@@ -39,11 +39,11 @@
     },
     "action": {
       "type": "object",
-      "description": "What was done in the page, for a click, an input, a submit and a select, and for no other kind of event. A listener inside the page reports it, and that listener never reads what a field holds. An event that was not reported from inside a page has none",
+      "description": "What was done in the page, for a click, an input, a submit, a select, a copy, a cut and a paste, and for no other kind of event. A listener inside the page reports it, and that listener never reads what a field holds, nor what is on the clipboard. An event that was not reported from inside a page has none",
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["click", "input", "submit", "select"],
+          "enum": ["click", "input", "submit", "select", "copy", "cut", "paste"],
           "description": "What was done. It is the event's kind"
         },
         "tag": {
@@ -77,18 +77,18 @@
             "file",
             "other"
           ],
-          "description": "The kind of the field an input was typed into. It is there when type is input, and only then. A password, a one-time code and a card are named by their kind, and what was typed is never read"
+          "description": "The kind of the field an input, a copy, a cut or a paste was made in. It is there for those four types of action, and for no other. A password, a one-time code and a card are named by their kind, and what was typed, copied, cut or pasted is never read"
         }
       },
       "required": ["type", "tag", "fingerprint"],
       "additionalProperties": false,
       "allOf": [
         {
-          "if": {"type": "object", "properties": {"type": {"const": "input"}}},
+          "if": {"type": "object", "properties": {"type": {"enum": ["input", "copy", "cut", "paste"]}}},
           "then": {"required": ["field"]}
         },
         {
-          "if": {"type": "object", "properties": {"type": {"not": {"const": "input"}}}},
+          "if": {"type": "object", "properties": {"type": {"not": {"enum": ["input", "copy", "cut", "paste"]}}}},
           "then": {"not": {"required": ["field"]}}
         }
       ]
@@ -99,7 +99,7 @@
   "allOf": [
     {
       "if": {"required": ["action"]},
-      "then": {"properties": {"kind": {"enum": ["click", "input", "submit", "select"]}}}
+      "then": {"properties": {"kind": {"enum": ["click", "input", "submit", "select", "copy", "cut", "paste"]}}}
     },
     {
       "if": {"properties": {"kind": {"const": "click"}}},
@@ -116,6 +116,18 @@
     {
       "if": {"properties": {"kind": {"const": "input"}}},
       "then": {"properties": {"action": {"properties": {"type": {"const": "input"}}}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "copy"}}},
+      "then": {"properties": {"action": {"properties": {"type": {"const": "copy"}}}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "cut"}}},
+      "then": {"properties": {"action": {"properties": {"type": {"const": "cut"}}}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "paste"}}},
+      "then": {"properties": {"action": {"properties": {"type": {"const": "paste"}}}}}
     }
   ]
 }

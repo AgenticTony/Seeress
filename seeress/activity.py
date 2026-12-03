@@ -5,10 +5,10 @@ carries a page title and a full address, query included. An event is the part th
 used: the site, the path without its query and its fragment, the kind of thing that
 happened, the tab, and the second. What reaches a model is the site, the hour, counts and
 the kinds of the steps of a task: a path and an element are shown to the person and never
-sent. So an event never carries a page title, typed text or a full URL. For the four kinds
+sent. So an event never carries a page title, typed text or a full URL. For the seven kinds
 that happen in a page, an event may also say what was done there: the element's tag, how
-the element is told apart on its page and, for an input, the kind of the field. It never
-says what a field held.
+the element is told apart on its page and, for an input, a copy, a cut and a paste, the kind
+of the field. It never says what a field held, nor what was copied, cut or pasted.
 
 The shape of an event is contracts/activity-event.schema.json. Event.parse is that schema
 written by hand, and a contract test keeps the two in agreement. read_events turns the lines
@@ -32,13 +32,27 @@ from typing import Any
 from urllib.parse import urlsplit
 
 # What an event says happened.
-KINDS: tuple[str, ...] = ("navigate", "focus", "click", "input", "submit", "select")
+KINDS: tuple[str, ...] = (
+    "navigate",
+    "focus",
+    "click",
+    "input",
+    "submit",
+    "select",
+    "copy",
+    "cut",
+    "paste",
+)
 
 # The kinds that an action can name. An action's type is the kind of its event.
-ACTION_TYPES: tuple[str, ...] = ("click", "input", "submit", "select")
+ACTION_TYPES: tuple[str, ...] = ("click", "input", "submit", "select", "copy", "cut", "paste")
 ACTION_REQUIRED: tuple[str, ...] = ("type", "tag", "fingerprint")
-# The kind of the field an input was typed into. The first three are named so that what was
-# typed is known to be secret. No kind ever carries what was typed.
+# The kinds whose action says what kind of a field it was made in: typed into, pasted into,
+# cut from or copied from. An action of every other kind has no field.
+WITH_FIELD: tuple[str, ...] = ("input", "copy", "cut", "paste")
+# The kind of the field an action was made in. The first three are named so that what was
+# typed, cut or pasted is known to be secret. No kind ever carries what was typed, copied,
+# cut or pasted.
 FIELD_KINDS: tuple[str, ...] = (
     "text",
     "password",
@@ -116,8 +130,9 @@ def _is_one(value: object) -> bool:
 class Action:
     """What was done in a page: the element's tag, how it is told apart, and a field's kind.
 
-    type is the kind of the event. field is the kind of the field an input was typed into,
-    and None for every other action. Nothing here says what a field held.
+    type is the kind of the event. field is the kind of the field an input, a copy, a cut or
+    a paste was made in, and None for every other action. Nothing here says what a field held,
+    nor what was copied, cut or pasted.
     """
 
     type: str
@@ -197,8 +212,8 @@ class Event:
 def _action_in(data: object, kind: str) -> Action | None:
     """The action in data for an event of this kind, or None when the schema would refuse it.
 
-    An action names one of the four kinds that happen in a page, and names the kind of its
-    event. Only an input has a field, and an input must have one.
+    An action names one of the seven kinds that happen in a page, and names the kind of its
+    event. Only an input, a copy, a cut and a paste have a field, and each must have one.
     """
     if not (
         isinstance(data, dict)
@@ -216,7 +231,7 @@ def _action_in(data: object, kind: str) -> Action | None:
         and _matches(FINGERPRINT_SHAPE, data["fingerprint"])
         and (
             field in FIELD_KINDS
-            if kind == "input"
+            if kind in WITH_FIELD
             else "field" not in data  # a field that is null is a field, and no kind
         )
     ):

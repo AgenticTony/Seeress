@@ -967,7 +967,8 @@ SAVE = ("button", 'button[data-testid="save"]')
 
 
 def did(kind: str, ts: str, element: tuple[str, str], **where: Any) -> dict[str, Any]:
-    """A line the capture writes for a click, an input, a submit or a select in a page."""
+    """A line the capture writes for a click, an input, a submit, a select, a copy, a cut or a
+    paste in a page."""
     line: dict[str, Any] = {
         "v": 1,
         "ts": ts,

@@ -3,10 +3,10 @@
 The capture is a second client of the browser's DevTools connection. It attaches to every
 tab of the browser's default context, and so never to a private window, and in each it runs
 a listener, in a world of the page that the page's own scripts cannot reach. The listener
-reports what the browser itself did: a click, an input, a submit and a select. It reads an
-element's tag, three attributes that name it and two that say what kind of a field it is,
-and nothing else: never what a field holds, never an attribute that holds prose, and never
-the text of a page.
+reports what the browser itself did: a click, an input, a submit, a select, a copy, a cut
+and a paste. It reads an element's tag, three attributes that name it and two that say what
+kind of a field it is, and nothing else: never what a field holds, never what was copied,
+cut or pasted, never an attribute that holds prose, and never the text of a page.
 
 The site and the path come from the browser, not from the page. The capture takes them from
 the address the browser last gave for the tab, without the query and the fragment. So no
@@ -182,7 +182,8 @@ LISTENER = r"""(() => {
 
     // Each listener is wrapped, so that nothing of this listener's may reach the page. And
     // only what the browser itself did is the person's: a page's script can say that a
-    // click, an input or a change happened, and the browser does not trust what it says.
+    // click, an input, a change, a copy, a cut or a paste happened, and the browser does not
+    // trust what it says.
     // Each sits on the window, where it hears first: a page that stops its events from
     // going further, at the document or below, cannot keep them from it.
     const handlers = [];
@@ -205,8 +206,15 @@ LISTENER = r"""(() => {
     });
     on("input", (event) => {
       const element = elementOf(event);
+      if (!element) return;
+      // A paste into a field, and a cut from one, are each said twice by the browser: as the
+      // paste or the cut, and then as the change they made in the field, an input. The one
+      // line is the first. An input carries one of the browser's own names for the kind of
+      // edit it was, and by those names this second saying is passed over. What is typed
+      // after a paste has another name, and is a line, as any input is.
+      if (event.inputType === "insertFromPaste" || event.inputType === "deleteByCut") return;
       // A select says that it changed as an input too. It is reported once, as a select.
-      if (!element || typing === element || element.localName === "select") return;
+      if (typing === element || element.localName === "select") return;
       typing = element;
       report("input", element, kindOf(element));
     });
@@ -217,6 +225,21 @@ LISTENER = r"""(() => {
     on("change", (event) => {
       const element = elementOf(event);
       if (element && element.localName === "select") report("select", element);
+    });
+    // A copy, a cut and a paste are reported as an input is: the element, and the kind of the
+    // field it was made in. The browser hands what was copied, cut or pasted with the event,
+    // and it is never read.
+    on("copy", (event) => {
+      const element = elementOf(event);
+      if (element) report("copy", element, kindOf(element));
+    });
+    on("cut", (event) => {
+      const element = elementOf(event);
+      if (element) report("cut", element, kindOf(element));
+    });
+    on("paste", (event) => {
+      const element = elementOf(event);
+      if (element) report("paste", element, kindOf(element));
     });
     on("focusout", (event) => {
       if (typing === event.target) typing = null;

@@ -275,6 +275,13 @@ def without(instance: dict[str, Any], name: str) -> dict[str, Any]:
     return {**instance, "action": {k: v for k, v in instance["action"].items() if k != name}}
 
 
+def clipboard(kind: str, **changes: Any) -> dict[str, Any]:
+    """An event that says a copy, a cut or a paste was made in a text field, with its action
+    changed as asked."""
+    action = {"type": kind, "tag": "input", "fingerprint": 'input[name="query"]', "field": "text"}
+    return {**AN_EVENT, "kind": kind, "action": {**action, **changes}}
+
+
 FIELDS = (
     "password",
     "one-time-code",
@@ -314,6 +321,13 @@ ACCEPTED_ACTIONS = [
         id="select",
     ),
     pytest.param(typed(), id="input, text"),
+    pytest.param(clipboard("copy"), id="copy, text"),
+    pytest.param(clipboard("cut"), id="cut, text"),
+    pytest.param(clipboard("paste", field="password"), id="paste, password"),
+    pytest.param(
+        clipboard("copy", tag="td", fingerprint='td[name="qty-7"]', field="other"),
+        id="copy of what a page shows, which is no field",
+    ),
     *(pytest.param(typed(field=field), id=f"input, {field}") for field in FIELDS),
     pytest.param(
         typed(tag="textarea", fingerprint="textarea:nth-child(1)"),
@@ -401,6 +415,21 @@ REFUSED_ACTIONS = [
     ),
     pytest.param(without(typed(), "field"), id="input without a field"),
     pytest.param(typed(field=None), id="input whose field is null"),
+    pytest.param(clipboard("copy", field=None), id="a copy whose field is null"),
+    pytest.param(without(clipboard("paste"), "field"), id="paste without a field"),
+    pytest.param(
+        clipboard("cut", field="color"), id="a cut with a field of a kind the schema does not know"
+    ),
+    pytest.param(clipboard("paste", type="copy"), id="type says copy where the kind says paste"),
+    pytest.param(click(type="paste"), id="type says paste where the kind says click"),
+    pytest.param(
+        {
+            **AN_EVENT,
+            "kind": "copy",
+            "action": {"type": "click", "tag": "button", "fingerprint": "x"},
+        },
+        id="type says click where the kind says copy",
+    ),
     pytest.param(click(type="input", field="text"), id="type says input where the kind says click"),
     # No field here, so that only the rule between the kind and the type refuses it.
     pytest.param(
@@ -461,18 +490,30 @@ def test_the_rules_between_two_fields_are_written_where_the_fields_are() -> None
     """An instance shows only that the two agree on that instance. The rules themselves are
     in the schema, where what crosses the boundary is written down once.
 
-    Five compare the kind of an event with its action, so they are the event's. Two compare
+    Eight compare the kind of an event with its action, so they are the event's. Two compare
     the type of an action with its field, so they are the action's, and say so only for an
     object: an action that is not one is refused by its type and by nothing else."""
     event_rules = ACTIVITY_EVENT["allOf"]
     action_rules = ACTIVITY_EVENT["properties"]["action"]["allOf"]
 
-    assert len(event_rules) == 5
+    assert len(event_rules) == 8
     assert len(action_rules) == 2
     for rule in (*event_rules, *action_rules):
         assert set(rule) == {"if", "then"}
     for rule in action_rules:
         assert rule["if"]["type"] == "object"
+
+
+def test_the_types_whose_action_says_the_field_are_the_same_to_the_reader_and_the_schema() -> None:
+    """An instance shows only that the two agree on that instance. Which types of action carry
+    a field is written in the schema's two rules, once straight and once negated, and once in
+    the reader."""
+    action_rules = ACTIVITY_EVENT["properties"]["action"]["allOf"]
+
+    assert action_rules[0]["if"]["properties"]["type"] == {"enum": list(activity.WITH_FIELD)}
+    assert action_rules[1]["if"]["properties"]["type"] == {
+        "not": {"enum": list(activity.WITH_FIELD)}
+    }
 
 
 # --------------------------------------------------------------- the capture's status ---

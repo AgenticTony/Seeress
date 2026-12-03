@@ -37,7 +37,8 @@ def did(
     field: str | None = None,
     tab: str = SOURCE,
 ) -> activity.Event:
-    """A click, an input, a submit or a select in a page: what the listener reports of it."""
+    """A click, an input, a submit, a select, a copy, a cut or a paste in a page: what the
+    listener reports of it."""
     return activity.Event(
         1, ts, kind, site, path, tab, activity.Action(kind, element[0], element[1], field)
     )
@@ -211,6 +212,22 @@ def test_the_same_step_twice_in_a_row_is_one_step_that_stood_for_two_events() ->
     assert [(unit.step.repeats if unit.step else 0, len(unit.events)) for unit in found] == [
         (2, 2),
         (1, 1),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["copy", "cut", "paste"])
+def test_a_copy_a_cut_and_a_paste_are_steps(kind: str) -> None:
+    """Copying from one place and pasting into another, or cutting, is in the record as what it
+    is. Each is a step, with the kind of the field for the one made in a field."""
+    clock = Clock(MONDAY)
+    events = [
+        did("copy", clock.now(), CELL, path="/orders"),
+        did(kind, clock.now(), FIELD, path="/report", field="text", tab=TARGET),
+    ]
+
+    assert kinds_of(events) == [
+        ("copy", "/orders", 1),
+        (kind, "/report", 1),
     ]
 
 

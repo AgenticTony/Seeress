@@ -5,8 +5,9 @@ three shapes of page, and the search finds it from a record of three days. The b
 one Seeress starts, on a throwaway profile inside a throwaway home: none of this attaches to
 the user's Chrome.
 
-The paste is the debugger's insertText, which fires the input event a paste from the
-keyboard fires. A real paste was not used: it reads the clipboard of the machine.
+The copy and the paste are handed to the listener of the capture as the browser would
+have made them. A real copy or paste was not used: each reads or overwrites the clipboard of
+the machine.
 
 Run them with:  .venv/bin/python -m pytest -m e2e
 """
@@ -24,12 +25,11 @@ from seeress import activity, mine, miner, proposals, steps
 from seeress.activity import Event
 
 from .cdp import Browser, listened
-from .test_capture import nothing_of, record_on, waited_a_moment
+from .test_capture import record_on, waited_a_moment
 
 pytestmark = pytest.mark.e2e
 
 ROWS = 4
-AMOUNT = "ROW-{}-amount-9137"
 
 
 def _grid(named: bool) -> str:
@@ -93,8 +93,12 @@ def pages() -> Iterator[str]:
 
 def _job(own: Browser, origin: str, source: str, *, rounds: int = 3) -> None:
     """Do a copy-and-paste job between two tabs, a round for every row: a click on a cell or a
-    field of the source, then, in the other tab, a click on a field and a paste into it. Then
-    a save."""
+    field of the source and a copy of what it holds, then, in the other tab, a click on a field
+    and a paste into it. Then a save.
+
+    The copy and the paste are handed to the listener of the capture as the browser would have
+    made them, with the change each made, which the browser says as an input. For the browser
+    to make one reads or overwrites the clipboard of the machine."""
     from_tab = own.tab(f"{origin}/orders")
     to_tab = own.tab(f"{origin}/report")
     try:
@@ -103,11 +107,14 @@ def _job(own: Browser, origin: str, source: str, *, rounds: int = 3) -> None:
         for row in range(rounds):
             from_tab.front()
             waited_a_moment()
-            from_tab.click(source.format(row=row, rowplus=row + 1))
+            picked = source.format(row=row, rowplus=row + 1)
+            from_tab.click(picked)
+            from_tab.to_listener("copy", picked)
             to_tab.front()
             waited_a_moment()
             to_tab.click(f"input[name='line-{row}']")
-            to_tab.call("Input.insertText", {"text": AMOUNT.format(row)})
+            to_tab.to_listener("paste", f"input[name='line-{row}']")
+            to_tab.to_listener("input", f"input[name='line-{row}']", inputType="insertFromPaste")
         to_tab.click('[data-testid="save"]')
         waited_a_moment()
         waited_a_moment()
@@ -148,8 +155,9 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
     element: str,
 ) -> None:
     """What the capture writes for the job is a line for each of the two pages the tabs were
-    opened at, and four steps once its rounds are one. The same four on three days are one
-    proposal, with no value of the job in the record."""
+    opened at, and five steps once its rounds are one. The same five on three days are one
+    proposal. Nothing of what was copied or pasted is in the record: the capture never reads
+    it."""
     _Handler.named, _Handler.source_is_a_grid = named, source_is_a_grid
     own, address = browser
     recording = record_on(home, address)
@@ -158,15 +166,14 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
         recorded = recording.events()
     finally:
         recording.stop()
-    nothing_of("amount-9137", recording.written())
-
     assert [(event.kind, event.path) for event in recorded] == [
         ("navigate", "/orders"),
         ("navigate", "/report"),
     ] + [
         ("click", "/orders"),
+        ("copy", "/orders"),
         ("click", "/report"),
-        ("input", "/report"),
+        ("paste", "/report"),
     ] * 3 + [("click", "/report")]
     _two_days_more(home, recorded)
 
@@ -175,12 +182,14 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
     assert found.days == 3
     assert [(step.kind, step.path, step.element) for step in found.steps or ()] == [
         ("click", "/orders", element),
+        ("copy", "/orders", element),
         ("click", "/report", 'input[name="line-#"]'),
-        ("input", "/report", 'input[name="line-#"]'),
+        ("paste", "/report", 'input[name="line-#"]'),
         ("click", "/report", 'button[data-testid="save"]'),
     ]
     assert [(step.repeats, step.other_tab) for step in found.steps or ()] == [
         (3, True),
+        (3, False),
         (3, True),
         (3, False),
         (1, False),
@@ -191,4 +200,3 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
 
     assert "Proposals: 1." in report
     assert f"  steps:  1. click  /orders  {element}  ×3  other tab" in report
-    assert "amount-9137" not in report

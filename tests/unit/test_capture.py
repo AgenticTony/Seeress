@@ -188,6 +188,11 @@ def test_a_site_the_schema_refuses_makes_no_event() -> None:
         ),
         pytest.param(typed(field=None), id="an input whose field is null"),
         pytest.param(typed(field="color"), id="a field of a kind the schema does not know"),
+        pytest.param(
+            json.dumps({k: v for k, v in json.loads(typed(type="paste")).items() if k != "field"}),
+            id="a paste without a field",
+        ),
+        pytest.param(typed(type="copy", field=None), id="a copy whose field is null"),
     ],
 )
 def test_a_payload_that_is_not_of_the_shape_makes_no_event(text: str) -> None:
@@ -200,6 +205,28 @@ def test_the_kind_of_a_field_is_carried() -> None:
     assert event is not None
     assert event.kind == "input"
     assert event.action == activity.Action("input", "input", 'input[name="query"]', "password")
+
+
+@pytest.mark.parametrize("kind", ["copy", "cut", "paste"])
+def test_a_copy_a_cut_and_a_paste_become_events_of_their_kind_with_the_field(
+    kind: str,
+) -> None:
+    """What the listener reports for each is what it reports for an input, under its own
+    kind: the element and the kind of the field, and never what was copied or pasted."""
+    event = read(typed(type=kind), "https://mail.example.org/")
+
+    assert event is not None
+    assert event.kind == kind
+    assert event.action == activity.Action(kind, "input", 'input[name="query"]', "text")
+
+
+def test_a_copy_of_what_a_page_shows_names_the_element_it_was_made_on() -> None:
+    """A copy is made on a selection as often as in a field. The element is the one the browser
+    says it was made on, and the kind of the field is other: it is no field."""
+    event = read(typed(type="copy", tag="td", fingerprint='td[name="qty-7"]', field="other"))
+
+    assert event is not None
+    assert event.action == activity.Action("copy", "td", 'td[name="qty-7"]', "other")
 
 
 def test_a_tab_is_named_by_eight_characters_and_the_second_is_the_one_given() -> None:
@@ -222,6 +249,7 @@ def test_a_tab_is_named_by_eight_characters_and_the_second_is_the_one_given() ->
         pytest.param(".placeholder", id="the hint of a field"),
         pytest.param(".selectedIndex", id="the choice of a select"),
         pytest.param(".title", id="the title of an element, which is prose"),
+        pytest.param(".clipboardData", id="what is on the clipboard"),
     ],
 )
 def test_the_listener_reads_no_property_that_holds_what_a_person_wrote(
@@ -1896,6 +1924,40 @@ def test_the_listener_takes_only_what_the_browser_did() -> None:
     gate = "          if (!event.isTrusted) return;\n          work(event);\n"
 
     assert gate in capture.LISTENER
+
+
+def test_the_listener_reads_no_property_of_an_event_but_three() -> None:
+    """Whether the browser made it, what it was made on, and, for an input, which of the
+    browser's names the edit of a field has. An event of a copy, a cut or a paste holds what
+    was copied or cut, and the listener never touches that."""
+    read = set(re.findall(r"\bevent\.([A-Za-z]+)", capture.LISTENER))
+
+    assert read == {"isTrusted", "target", "inputType"}
+
+
+@pytest.mark.parametrize("kind", ["copy", "cut", "paste"])
+def test_the_listener_hears_a_copy_a_cut_and_a_paste_as_it_hears_an_input(kind: str) -> None:
+    """The kind, the element and the kind of the field, as for an input. Nothing of what the
+    browser hands with the event is read."""
+    heard = f'    on("{kind}", (event) => {{\n'
+    said = f'      if (element) report("{kind}", element, kindOf(element));\n'
+
+    assert heard in capture.LISTENER
+    assert said in capture.LISTENER
+
+
+def test_the_input_the_browser_reports_after_a_paste_or_a_cut_is_not_reported() -> None:
+    """A paste into a field, and a cut from one, are said twice by the browser: as the paste or
+    the cut, and then as the change they made in the field, an input. The one line is the
+    first. The input says which of the browser's names the edit has, and that name is all the
+    listener reads of it. What is typed after a paste is another input, with another name, and
+    is a line."""
+    passed = (
+        '      if (event.inputType === "insertFromPaste" || event.inputType === "deleteByCut")'
+        " return;\n"
+    )
+
+    assert passed in capture.LISTENER
 
 
 def test_the_listener_sits_on_the_window_and_hears_first() -> None:

@@ -7,6 +7,10 @@ One runs the browser tool, to plant the marker as the product does, and that too
 asks 127.0.0.1:9222 for a browser's version before it reads the address Seeress gave it. It
 is a read of a version string on this machine, and the README says so under Development.
 
+A copy, a cut and a paste are not made by the browser here: each reads or overwrites the
+clipboard of the machine. The listener of the capture is handed the event the browser would
+have made, in the world it runs in, and the line it leaves is read like any other.
+
 Run them with:  .venv/bin/python -m pytest -m e2e
 """
 
@@ -453,6 +457,125 @@ def test_the_page_s_own_scripts_can_neither_see_the_listener_nor_report_in_its_p
 
         assert recording.kinds() == ["navigate", "click", "click"]
         assert "forged" not in recording.written()
+    finally:
+        tab.close()
+        recording.stop()
+
+
+# ---------------------------------------------------- a copy, a cut and a paste ---
+
+# What a person types into a field after a paste. None of it is ever in the record.
+AFTER_PASTE = "Rw3-amber-heron-5T"
+
+
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        pytest.param("query", "text", id="a text field"),
+        pytest.param("secret", "password", id="a password field"),
+    ],
+)
+def test_a_paste_into_a_field_is_one_line_and_no_line_for_the_change_it_made(
+    home: Path, browser: tuple[Browser, str], site: str, name: str, field: str
+) -> None:
+    """The plan's test for a paste, as far as it can be made without the clipboard of the
+    machine. The browser says a paste twice: as a paste, and then as the change it made in
+    the field, an input. The first is a line, with the element and the kind of the field. The
+    second is not: a paste into a field is one event.
+
+    What is typed into the field after the paste is another thing, and is a line, as any
+    input is."""
+    own, address = browser
+    recording = record_on(home, address)
+    tab = own.tab(f"{site}/")
+    try:
+        listened(tab)
+        selector = f'input[name="{name}"]'
+        tab.to_listener("paste", selector)
+        (pasted,) = until(lambda: recording.of_kind("paste"), "a paste event", 10)
+
+        assert pasted.action == activity.Action("paste", "input", selector, field)
+        tab.to_listener("input", selector, inputType="insertFromPaste")
+        waited_a_moment()
+        assert recording.kinds() == ["navigate", "paste"]
+
+        tab.type_text(AFTER_PASTE, selector)
+        until(lambda: len(recording.of_kind("input")) == 1, "an input after the paste", 10)
+        assert recording.kinds() == ["navigate", "paste", "input"]
+        nothing_of(AFTER_PASTE, recording.written())
+    finally:
+        tab.close()
+        recording.stop()
+
+
+def test_a_cut_from_a_field_is_one_line_and_no_line_for_the_change_it_made(
+    home: Path, browser: tuple[Browser, str], site: str
+) -> None:
+    """A cut is said twice too: as a cut, and as the change it made in the field. A field that
+    was cut from and never typed into has one line, and it is the cut's."""
+    own, address = browser
+    recording = record_on(home, address)
+    tab = own.tab(f"{site}/")
+    try:
+        listened(tab)
+        tab.to_listener("cut", 'input[name="query"]')
+        tab.to_listener("input", 'input[name="query"]', inputType="deleteByCut")
+        (cut,) = until(lambda: recording.of_kind("cut"), "a cut event", 10)
+        waited_a_moment()
+
+        assert cut.action == activity.Action("cut", "input", 'input[name="query"]', "text")
+        assert recording.kinds() == ["navigate", "cut"]
+    finally:
+        tab.close()
+        recording.stop()
+
+
+def test_a_copy_leaves_one_line(home: Path, browser: tuple[Browser, str], site: str) -> None:
+    """A copy is made on a selection as often as in a field. The element is the one the browser
+    says it was made on, and it is no field. What was copied is never read, and so never
+    written."""
+    own, address = browser
+    recording = record_on(home, address)
+    tab = own.tab(f"{site}/")
+    try:
+        listened(tab)
+        tab.to_listener("copy", "#box")
+        (copied,) = until(lambda: recording.of_kind("copy"), "a copy event", 10)
+        waited_a_moment()
+
+        assert copied.action == activity.Action("copy", "div", 'div[id="box"]', "other")
+        assert recording.kinds() == ["navigate", "copy"]
+        assert TITLE not in recording.written()
+    finally:
+        tab.close()
+        recording.stop()
+
+
+def test_a_copy_a_cut_and_a_paste_a_page_s_script_makes_are_not_taken_for_a_person_s(
+    home: Path, browser: tuple[Browser, str], site: str
+) -> None:
+    """A page can say that a copy, a cut or a paste happened, and a script of its could say so
+    a hundred times a minute. The browser does not trust such an event, and neither does the
+    capture. The page's own listener at the window hears them, as the capture's does."""
+    own, address = browser
+    recording = record_on(home, address)
+    tab = own.tab(f"{site}/")
+    try:
+        listened(tab)
+        heard = tab.run(
+            "(() => { window.heard = [];"
+            " for (const type of ['copy', 'cut', 'paste']) {"
+            "  window.addEventListener(type, (event) => window.heard.push(event.isTrusted), true);"
+            "  document.querySelector('input[name=query]').dispatchEvent("
+            "   new ClipboardEvent(type, {bubbles: true}));"
+            " }"
+            " return window.heard; })()"
+        )
+        waited_a_moment()
+
+        assert heard == [False, False, False]
+        # Nothing but the line of the page the tab was opened at.
+        assert recording.kinds() == ["navigate"]
     finally:
         tab.close()
         recording.stop()

@@ -135,11 +135,12 @@ def _session(events: list[Event]) -> Session:
 class Step:
     """One step of a sequence of steps that recurs, as it is shown to the person.
 
-    kind is click, input, submit or select. path has its identifiers hidden. element is how
-    the element is told apart, with every digit as #. field is the kind of a field an input
-    went into, and None for every other step. repeats is how many events of one sitting the
-    step stood for, most often. other_tab says that in most sittings the step was done in
-    another tab than the step before it. Nothing here says what a field held. Nothing here is
+    kind is click, input, submit, select, copy, cut or paste. path has its identifiers
+    hidden. element is how the element is told apart, with every digit as #. field is the
+    kind of a field an input, a copy, a cut or a paste was made in, and None for every other
+    step. repeats is how many events of one sitting the step stood for, most often. other_tab
+    says that in most sittings the step was done in another tab than the step before it.
+    Nothing here says what a field held, nor what was copied, cut or pasted. Nothing here is
     sent to a model or remembered with a proposal.
     """
 

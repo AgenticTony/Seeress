@@ -2,7 +2,9 @@
 
 The capture listens on a connection of its own. A test acts in the page through this one,
 and sees what the capture made of it. There is no mouse and no keyboard here, so a test
-calls the browser's own command to type, and evaluates in the page to click.
+calls the browser's own command to type, and evaluates in the page to click. A copy, a cut
+and a paste are given to the listener of the capture as the browser would have made them:
+for the browser to make one reads or overwrites the clipboard of the machine.
 """
 
 import json
@@ -92,22 +94,57 @@ class Tab:
     def wait_loaded(self, timeout: float = 10.0) -> None:
         until(lambda: self.run("document.readyState") == "complete", "a loaded page", timeout)
 
-    def listening(self) -> bool:
-        """Whether the capture listens in the page, asked in the world its listener runs in.
-        A page's own scripts cannot see that world. A test can, as the capture's equal."""
+    def world(self) -> int:
+        """The world of the page that the listener of the capture runs in. A page's own
+        scripts cannot see that world. A test can, as the capture's equal."""
         frame = self.call("Page.getFrameTree")["frameTree"]["frame"]["id"]
-        world = self.call(
-            "Page.createIsolatedWorld", {"frameId": frame, "worldName": capture.WORLD}
-        )
+        made = self.call("Page.createIsolatedWorld", {"frameId": frame, "worldName": capture.WORLD})
+        return int(made["executionContextId"])
+
+    def listening(self) -> bool:
+        """Whether the capture listens in the page, asked in the world its listener runs in."""
         found = self.call(
             "Runtime.evaluate",
             {
                 "expression": "typeof window.__seeressListening",
-                "contextId": world["executionContextId"],
+                "contextId": self.world(),
                 "returnByValue": True,
             },
         )
         return bool(found["result"].get("value") == "boolean")
+
+    def to_listener(self, kind: str, selector: str, **said: Any) -> None:
+        """Give the listener of the capture an event of kind, made on the first element a
+        selector names, as the browser's own.
+
+        A copy, a cut or a paste made by the browser reads or overwrites the clipboard of the
+        machine, so a test never asks the browser to make one. The listener is reached in the
+        world it runs in, with the debugger's own means, and is handed the event the browser
+        would have made, with the mark a page cannot forge. The line it leaves goes the whole
+        way to the record. What said names is on the event too, as the browser would have it.
+        """
+        found = self.call(
+            "Runtime.evaluate",
+            {
+                "contextId": self.world(),
+                "includeCommandLineAPI": True,
+                "returnByValue": True,
+                "expression": (
+                    "(() => { const heard = getEventListeners(window)"
+                    f"[{json.dumps(kind)}];"
+                    f" if (!heard) throw new Error('the capture listens for no {kind}');"
+                    f" const target = document.querySelector({json.dumps(selector)});"
+                    " if (!target) throw new Error('no element for the selector');"
+                    " heard[0].listener({isTrusted: true, target, ..."
+                    f"{json.dumps(said)}}}); }})()"
+                ),
+            },
+        )
+        if "exceptionDetails" in found:
+            raise AssertionError(
+                f"the listener of the capture could not be given a {kind}:"
+                f" {found['exceptionDetails']}"
+            )
 
     def front(self) -> None:
         """Bring the tab to the front, where what is typed goes."""

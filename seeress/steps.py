@@ -1,9 +1,9 @@
 """A sitting as steps of a task, and the sequences of steps that recur across days.
 
 The search on sites (seeress.miner) finds work that moves between sites. This finds work
-that stays inside one: the same clicks, inputs and submits in the same order, day after day.
-A person who copies from one place and pastes into another, in two tabs of one system,
-leaves three alike events for every round.
+that stays inside one: the same clicks, inputs, submits, copies, cuts and pastes in the same
+order, day after day. A person who copies from one place and pastes into another, in two tabs
+of one system, leaves four alike events for every round: a click, a copy, a click and a paste.
 
 Nothing in this module reads a file, reads the clock or asks a model. A step is shown to the
 person as a page with its identifiers hidden and an element with every digit as #, both as
@@ -61,9 +61,9 @@ class _Made:
 def of(sitting: Session) -> list[Unit]:
     """The sitting as its steps, in order.
 
-    Every click, input, submit and select is a step. An event with no action, a navigation or
-    a focus line of the older logger, is none, and says nothing of where a step was done: a
-    step is in another tab when its tab is not the tab of the step before it.
+    Every click, input, submit, select, copy, cut and paste is a step. An event with no action,
+    a navigation or a focus line of the older logger, is none, and says nothing of where a step
+    was done: a step is in another tab when its tab is not the tab of the step before it.
 
     The same step twice in a row is one step, and a round of steps done three times or more
     in a row is one round: each of its steps holds the events of every time.
