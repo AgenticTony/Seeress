@@ -3,20 +3,22 @@
 Local brains. Your browser. No credits, no cloud, no telemetry.
 
 **Status: a working prototype with foundations under it. Not production grade.** The
-agent loop, flows and the activity logger work, and so does a new capture of what a person
-does in a page. It is built and tested, and it is not yet the logger: before it replaces
-the old one it runs beside it for three days (see "The capture"). Under them: a lock
-file, 1,593 unit and contract tests, 59 tests on a real browser, strict types, lint,
-three import contracts and a CI workflow. They pass on the machine this was built on
+agent loop, flows and the capture of what a person does in a page work. It ran
+beside the older logger for three days; since 2026-12-03 an agent of the system
+starts it (see "The capture"). Under them: a lock file, 1,655 unit and contract
+tests, 64 tests on a real browser, strict types, lint, three import contracts and
+a CI workflow. They pass on the machine this was built on
 (macOS, arm64). The first green run in CI after the search on steps was published, on GitHub's
 macOS runner, is
 [45851658608](https://github.com/AgenticTony/Seeress/actions/runs/45851658608): lint, types, three import contracts, 1,593 unit and contract
 tests, 59 on a real browser, and the egress check clean on every door.
 
 **Not verified.** The personal door's acceptance was last proven on a throwaway Chromium
-that stands where your Chrome does, not on your Chrome. The new capture is proven the same
-way. It has not yet run beside the old logger on a person's own Chrome, which is the step
-before it replaces that logger.
+that stands where your Chrome does, not on your Chrome. The capture has recorded on one
+person's own Chrome. A copy, a cut and a paste are proven only by handing its listener
+the events: no real one has been made on a person's browser yet. And no capture started
+by the system has yet been let to read where Chrome publishes its address (see "The
+capture").
 
 **Verified end-to-end 2026-11-20**: nemotron (Ollama) drove a real browser task
 start-to-finish through the client (local-only) profile.
@@ -146,11 +148,12 @@ that today.** The spike logger keeps each tab's address in full, query included,
 page title, in a plain file under your home. Seeress reads only the site, the path without
 the query, and the second from it. **A path is shown to you and never sent to a model.**
 What reaches a model about the record is a site, an hour of the day, counts and the kinds
-of the steps of a task. The capture described below also records a click, an input, a submit
-or a select, and never a title, a query or typed text. From the record Seeress finds the
-patterns of sites that come back on different days, and the sequences of steps that do: the
-same clicks, inputs and submits in the same order, inside one site as well as across
-several. It proposes them as flows, and shows the steps of each.
+of the steps of a task. The capture described below also records a click, an input, a
+submit, a select, a copy, a cut or a paste, and one line for each page a tab goes to, and
+never a title, a query or typed text. From the record Seeress finds the patterns of sites
+that come back on different days, and the sequences of steps that do: the same clicks,
+inputs and submits in the same order, inside one site as well as across several. It
+proposes them as flows, and shows the steps of each.
 
 ```bash
 seeress mine                      # proposals from your own activity; the evidence first
@@ -173,25 +176,27 @@ erp-example-com-4c2b9e7a   proposed
   steps:  1. click  /orders  td[name="qty-#"]  ×12  other tab
           2. click  /report  input[name="line-#"]  ×12  other tab
           3. input  /report  input[name="line-#"]  text  ×12
-          4. click  /report  button[data-testid="save"]
+          4. paste  /report  input[name="line-#"]  text  ×12
+          5. click  /report  button[data-testid="save"]
 ```
 
-A step is a click, an input, a submit or a select on one page. The same step twice in a
-row is one step, and a round of two to six steps done three times or more in a row is one
-round, with how many times it came. `other tab` says the step was done in another tab than
-the step before it, in most sittings. A digit in the name or the place of an element is
-`#`, so one row of a grid matches any other. The steps are shown in the report of `mine`
-and are not remembered with the proposal. A task is one proposal by its first fifty
-steps, and when it goes on the report says so.
+A step is a click, an input, a submit, a select, a copy, a cut or a paste on one page.
+The same step twice in a row is one step, and a round of two to six steps done three
+times or more in a row is one round, with how many times it came. `other tab` says the
+step was done in another tab than the step before it, in most sittings. A digit in the
+name or the place of an element is `#`, so one row of a grid matches any other. The steps
+are shown in the report of `mine` and are not remembered with the proposal. A task is one
+proposal by its first fifty steps, and when it goes on the report says so.
 
 What a page chose is shown as data: the page and the name of an element, and the pages
 of a proposal on sites. A character that is neither printable ASCII, a letter nor a
 digit is shown as its escape.
 
 Three limits. A grid drawn as one element, as a spreadsheet in the browser may be,
-shows as one click on the grid, and a paste into it leaves no line. The steps of a task
-past its fiftieth are not shown. And a task that grows after its proposal was dismissed
-comes back under a new name, as a sequence of sites that grows does.
+shows every click as one click on the grid; a copy and a paste in it are steps of their
+own. That has not been tried on a real spreadsheet. The steps of a task past its
+fiftieth are not shown. And a task that grows after its proposal was dismissed comes
+back under a new name, as a sequence of sites that grows does.
 
 A proposal is evidence until you write its goal in your own words, and nothing is compiled
 from a model's sentence. What reaches a model about the record is a site, an hour,
@@ -201,13 +206,14 @@ through no proxy.
 ### The capture
 
 A record of what a person does in a page, to be read by the miner and by nothing else. It
-is built and tested on browsers that Seeress starts. It is not yet the logger: it replaces
-the old one only after it has run beside it for three days, and the counts of the two have
-been compared.
+is built and tested on browsers that Seeress starts. It ran beside the older logger for
+three days, from 2026-11-26. Since 2026-12-03 an agent of the system starts it.
 
 ```bash
+seeress watch-start                # the agent of the system that starts the capture
+seeress watch-stop                 # stop that agent
 python -m seeress.capture          # record until it is stopped (Ctrl-C)
-seeress capture-status             # recording since when, or down since when and why
+seeress capture-status             # recording since when, or down or refused since when and why
 seeress capture-review             # each day the capture holds, and each day the older logger holds
 seeress capture-forget --before 2026-11-01 --yes   # delete every day before that one
 ```
@@ -216,9 +222,20 @@ With no address, `python -m seeress.capture` reads where Chrome publishes its ow
 user. So Chrome's remote debugging has to be on, and a second connection to it may raise
 Chrome's approval sheet. It takes an address as its argument; `--home` names another home,
 and `--seconds N` stops it after N seconds. It exits 0 when it was stopped as it ran, and 1
-when it was down, or had failed, at the end. On stderr it says how many events it wrote,
-and why the last capture ended. Nothing starts it for you: run it from a terminal, and
-start it again after a reboot.
+when it was down, refused, or had failed, at the end. On stderr it says how many events it
+wrote, and why the last capture ended.
+
+Only one capture records for a home. A second waits until the first has ended, and records
+nothing until then.
+
+`seeress watch-start` rewrites the agent, which starts the capture after a reboot and
+whenever it ends. It answers with what the capture says of itself, and not with "running"
+because the file was loaded. On one machine (macOS 27.2.1, 2026-12-03) a capture the
+system started was not allowed to read where Chrome publishes its address, where one
+started from a terminal is. It is `refused` then, and `capture-status` names the two ways
+out. Letting the agent's Python in through the system's privacy settings has not been
+tried, and the grant is broad: it would let any script that interpreter runs read the
+whole disk. Started from a terminal, the capture needs no setting.
 
 While both records exist, the mine reads both and `capture-review` shows both: a line for
 each day of the older logger too, with its events by kind, so that the two can be compared
@@ -228,8 +245,9 @@ be compared is whether, in the hours and on the sites the older logger shows, th
 holds interactions.
 
 One line of the record, `~/.seeress/watch/activity-YYYYMMDD.jsonl`, holds the site, the
-path with no query and no fragment, the kind (`click`, `input`, `submit` or `select`), the
-tab and the second, and what was done, and never what a field held:
+path with no query and no fragment, the kind (`click`, `input`, `submit`, `select`,
+`copy`, `cut`, `paste` or `navigate`), the tab and the second, and what was done, and
+never what a field held:
 
 - the element's tag;
 - how the element is named on its page: the first of a `data-testid`, an `id` that has no
@@ -237,8 +255,10 @@ tab and the second, and what was done, and never what a field held:
   inside one. An element that none of the three names is told apart by its place in the
   page. No attribute that holds prose names an element: not `alt`, not `placeholder`, not
   `aria-label`;
-- for an input, the kind of the field. A password, a one-time code and a card are named by
-  their kind, and what was typed is never read.
+- for an input, a copy, a cut or a paste, the kind of the field. A password, a one-time
+  code and a card are named by their kind, and what was typed, copied, cut or pasted is
+  never read;
+- for a navigation, no element: the site, the path, the tab and the second only.
 
 A page chooses the address of its tab and the name of its element, so both are bounded: a
 path is cut at 2,048 characters, a tag at 100, and a site of more than 253 makes no event.
@@ -256,11 +276,11 @@ What it does not do:
   told by its name and its site together: a page may name a cookie of its own as the marker
   is named, and that is no marker.
 - Take what a script in the page did for a person's, with two exceptions named below.
-- Record a navigation, or which tab is in front. A line is written only for a click, an
-  input, a submit or a select inside a page. The older logger writes a `navigate` line for
-  each change of a tab's address and a `focus` line for each look at it: those two kinds
-  are in the event's schema for its record, which the mine and the review read while both
-  records exist.
+- Record which tab is in front. A line is written for a click, an input, a submit, a
+  select, a copy, a cut or a paste inside a page, and one for each page a tab goes to:
+  the site and the path, with no query and no fragment. The older logger also writes a
+  `focus` line for each look at a tab: that kind is in the event's schema for its record,
+  which the mine and the review read while both records exist.
 - Move or delete any file of the old logger. `capture-review` reads its files to count
   them by day, and the mine reads them while both records exist. Only `activity-*.jsonl`
   is the capture's, and only its files are deleted.
@@ -277,7 +297,7 @@ uv run ruff check && uv run ruff format --check
 uv run mypy && uv run lint-imports
 ```
 
-Six of the 59 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
+Six of the 64 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
 then `:9223`, for a browser's version before it reads the address Seeress gave it. On a
 machine where your Chrome has remote debugging on, your Chrome is asked for it (see the
 known limits). Measured on 2026-11-26, each test alone under the recording hook: the
@@ -411,17 +431,15 @@ The plans behind this, and the decisions under them, are not published.
     seeress/log.py         how Seeress speaks: one handler for the terminal, set once a process
     seeress/activity.py     reads the record into events; writes the capture's events and two notes
     seeress/errors.py       typed errors; each one exits 1
-    seeress/watcher.py      activity logger (spike) and analysis
+    seeress/watcher.py      the agent that starts the capture; the older logger and analysis
     contracts/              schemas of what crosses a boundary
     tools/egress_check.py   what Seeress contacts, through its three doors
     tools/publish_public.py carries the code over to the public repository
     tests/unit, tests/contract, tests/e2e
     bin/seeress-personal / bin/seeress-client   the two doors
 
-## The activity logger (a spike)
+## The older logger (a spike)
 
-    ./bin/seeress-client watch-start            # start logging (LaunchAgent, survives reboot)
-    ./bin/seeress-client watch-stop             # stop
     ./bin/seeress-client watch-analyze          # mine: time/domain, repeated sequences + local-brain flow proposals
     ./bin/seeress-client watch-analyze --hours 24 --no-llm
 
@@ -429,4 +447,6 @@ Records tab events (CDP WebSocket) + focus stream (AppleScript) to
 `~/.seeress/watch/spike-*.jsonl` — everything local, nothing leaves the machine.
 It records only while Chrome's remote debugging is on. Each line holds the tab's address in
 full and the page's title: Seeress reads only the site, the path and the second from it.
-The capture above is built to replace it.
+`watch-start` started it until 2026-12-03, and starts the capture since. Its loop is still
+in `seeress/watcher.py`, and nothing starts it: `python -m seeress.watcher` starts the
+capture. Its files stay where they are, and the mine and the review read them.
