@@ -531,13 +531,13 @@ class Sessions:
         if error is not None or not isinstance(result, Mapping):
             return self._refused(identifier)
         if "defaultBrowserContextId" in result or "browserContextIds" in result:
-            return self._context_named(result)
+            return self._context_named(result, when)
         if "targetInfos" in result:
             return [
                 command for info in result["targetInfos"] for command in self._told_of(info, when)
             ]
         if "cookies" in result:
-            return self._cookies_named(result)
+            return self._cookies_named(result, when)
         waiting = self._pending.pop(identifier, None)
         if waiting is None:
             return []
@@ -574,7 +574,7 @@ class Sessions:
             )
         return []
 
-    def _cookies_named(self, result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    def _cookies_named(self, result: Mapping[str, Any], when: float) -> list[dict[str, Any]]:
         """The browser has said which cookies it holds. A cookie with the marker's name, held
         for the marker's site, says that it is Seeress's own: nothing in it is attached,
         and the capture ends. The name alone is not enough: a page may name a cookie of its
@@ -599,6 +599,14 @@ class Sessions:
                 "This browser is Seeress's own: it carries the marker. Nothing in it is captured."
             )
         self._no_marker = True
+        return self._ready_now(when)
+
+    def _ready_now(self, when: float) -> list[dict[str, Any]]:
+        """Both answers are in: the browser is a person's, and its context is named. What a
+        tab went to before that is written now, and no more than that (see _arrived). Then
+        the tabs held are attached."""
+        for target in list(self._tabs):
+            self._arrived(target, when)
         return [command for target in list(self._tabs) for command in self._attach(target)]
 
     def _attached(self, target: str, result: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -673,7 +681,7 @@ class Sessions:
             return self._listen_in(session)
         return []
 
-    def _context_named(self, result: Mapping[str, object]) -> list[dict[str, Any]]:
+    def _context_named(self, result: Mapping[str, object], when: float) -> list[dict[str, Any]]:
         """The browser has said which context is its default one. Without that the capture
         cannot tell a tab from a private window, and nothing in it is captured. The real
         browser names it in its answer, and a test on a real browser holds it to that."""
@@ -687,7 +695,7 @@ class Sessions:
             )
         self._default_context = default
         self._context_known = True
-        return [command for target in list(self._tabs) for command in self._attach(target)]
+        return self._ready_now(when)
 
     def _moved(self, info: object, when: float) -> list[dict[str, Any]]:
         """What the browser says of a tab has changed. For a tab that is held, its address is
@@ -717,12 +725,19 @@ class Sessions:
         query and the fragment are left out of an event, so none of these is another page. A
         tab that goes to no page on the web, the empty page or one of the browser's own, has
         no page held after it: coming back to the page it was on is a navigation.
+
+        Nothing is written before the browser has been shown to be a person's and not
+        Seeress's own. The answers come in any order, and a tab may go to another page in
+        the meantime: the page last written is kept for it, so the line is written when both
+        have come (_ready_now), and never from a browser that is then refused.
         """
         tab = self._tabs[target]
         if not self._is_own(tab.context):
             return
         page = page_of(tab.address)
         if page is not None and page != tab.page:
+            if not self._ready():
+                return
             event = navigation_for(tab.address, target, when)
             if event is not None:
                 self._emit(event)

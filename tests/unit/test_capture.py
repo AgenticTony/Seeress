@@ -957,6 +957,50 @@ def test_a_tab_told_of_before_the_browser_has_answered_leaves_no_line() -> None:
     assert written == []
 
 
+@pytest.mark.parametrize("second", ["the marker", "the context"])
+def test_a_tab_s_navigation_between_the_first_two_answers_waits_for_both(
+    second: str,
+) -> None:
+    """The browser answers in any order, and a tab may go to another page before both have
+    come: which context is its own, and that it carries no marker. The line waits for the
+    second answer and is written then. A tab that did not move in the meantime leaves none,
+    as a tab open when the capture began."""
+    written: list[activity.Event] = []
+    sessions = capture.Sessions(written.append)
+    contexts_id, _, targets_id, cookies_id = (command["id"] for command in sessions.opens())
+    sessions.hears(answer(targets_id, targets(info(url="https://example.org/one"))), WHEN)
+    first, last = (
+        (answer(contexts_id, contexts()), answer(cookies_id, cookies()))
+        if second == "the marker"
+        else (answer(cookies_id, cookies()), answer(contexts_id, contexts()))
+    )
+    assert sessions.hears(first, WHEN) == []
+
+    assert sessions.hears(changed(info(url="https://example.org/two")), WHEN) == []
+    assert written == []  # the browser is not yet shown to be a person's: nothing of it is written
+    (attach,) = sessions.hears(last, WHEN)
+
+    assert attach["method"] == "Target.attachToTarget"
+    assert [(event.kind, event.path) for event in written] == [("navigate", "/two")]
+
+
+def test_no_line_is_written_of_a_browser_that_turns_out_to_be_seeress_s_own() -> None:
+    """A line for a navigation was written as soon as the context was named, before the
+    cookies were read: from the browser that must be refused, in the moment before it is.
+    Found in the review of 2026-12-03. The window opens again at every reconnect."""
+    written: list[activity.Event] = []
+    sessions = capture.Sessions(written.append)
+    contexts_id, _, targets_id, cookies_id = (command["id"] for command in sessions.opens())
+    sessions.hears(answer(targets_id, targets(info(url="https://example.org/one"))), WHEN)
+    sessions.hears(answer(contexts_id, contexts()), WHEN)
+    sessions.hears(changed(info(url="https://example.org/two")), WHEN)
+
+    with pytest.raises(CaptureError, match="This browser is Seeress's own"):
+        sessions.hears(answer(cookies_id, cookies(capture.MARKER)), WHEN)
+
+    assert written == []
+
+
 def test_a_page_in_a_second_context_of_the_browser_leaves_no_line() -> None:
     held = Held()
 
