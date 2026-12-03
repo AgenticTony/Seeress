@@ -1111,6 +1111,73 @@ def test_the_next_document_of_a_dropped_tab_asks_for_it_again(refused_what: str)
     assert held.sessions.listened == frozenset({T1})
 
 
+def drop(held: Held, refused_what: str) -> None:
+    """The browser refuses the attach of a tab, its frame tree or its world, and the tab is
+    dropped: no longer listened to, and it may be told of again. It was opened at one page,
+    and a line was written for that."""
+    (attach,) = held.hears(created(info(url="https://example.org/one")))
+    if refused_what == "attach":
+        refused_id = attach["id"]
+    else:
+        held.hears(answer(attach["id"], {"sessionId": "S1"}))
+        if refused_what == "frame":
+            refused_id = held.last("Page.getFrameTree")["id"]
+        else:
+            (asked,) = held.hears(answer(held.last("Page.getFrameTree")["id"], tree_of(FRAME)))
+            refused_id = asked["id"]
+    assert held.hears(refused(refused_id)) == []
+    assert held.sessions.listened == frozenset()
+    assert lines(held) == [("navigate", T1[:8], "/one")]
+
+
+@pytest.mark.parametrize("refused_what", ["attach", "frame", "world"])
+def test_a_dropped_tab_told_of_again_on_the_page_it_was_on_leaves_no_line(
+    refused_what: str,
+) -> None:
+    """The browser tells of a tab again as its page loads and when its title becomes known,
+    as well as when it goes to another page. Told of again after it was dropped, a tab on
+    the page it was dropped on has gone nowhere: no line is written, and it is attached
+    again. Before, it was taken for a tab newly opened, and a second line said that the
+    person went to the page the tab was already on."""
+    held = Held()
+    drop(held, refused_what)
+
+    (again,) = held.hears(changed(info(url="https://example.org/one")))
+
+    assert again["method"] == "Target.attachToTarget"
+    assert lines(held) == [("navigate", T1[:8], "/one")]
+    assert held.hears(changed(info(url="https://example.org/one?x=1"))) == []
+    assert lines(held) == [("navigate", T1[:8], "/one")]
+
+
+@pytest.mark.parametrize("refused_what", ["attach", "frame", "world"])
+def test_a_dropped_tab_that_went_to_another_page_leaves_one_line_when_it_is_told_of_again(
+    refused_what: str,
+) -> None:
+    """Where a tab was when it was dropped is kept for it. So a line is written for the page
+    it has gone to since, once, and none when it is told of that page again."""
+    held = Held()
+    drop(held, refused_what)
+
+    (again,) = held.hears(changed(info(url="https://example.org/two")))
+
+    assert again["method"] == "Target.attachToTarget"
+    assert lines(held) == [("navigate", T1[:8], "/one"), ("navigate", T1[:8], "/two")]
+    assert held.hears(changed(info(url="https://example.org/two?x=1"))) == []
+    assert lines(held) == [("navigate", T1[:8], "/one"), ("navigate", T1[:8], "/two")]
+
+
+def test_where_a_dropped_tab_was_is_forgotten_when_the_tab_closes() -> None:
+    """It is kept for a tab that may be told of again, and for no other: a tab that closes is
+    told of no more, and where it was is not kept for the rest of the capture."""
+    held = Held()
+    drop(held, "attach")
+    assert held.sessions._dropped == {T1: ("example.org", "/one")}
+
+    assert held.hears(destroyed(T1)) == []
+    assert held.sessions._dropped == {}
+
+
 def test_a_late_answer_for_a_tab_that_went_away_attaches_nothing() -> None:
     held = Held()
     command = held.told_of()

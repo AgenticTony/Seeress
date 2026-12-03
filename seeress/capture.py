@@ -355,9 +355,11 @@ class _Tab:
 
     page is the site and the path of that page, as an event names them. It is the page whose
     line was last written for the tab, and for a tab that was open when the capture began it
-    is the page the tab was on, held as though a line had been written for it. A tab told of
-    again on the same page leaves no line. None when no page is held: none was yet, or the
-    tab was last on no page on the web.
+    is the page the tab was on, held as though a line had been written for it, and for a
+    tab told of again after it was dropped, the page it was on when it was dropped. A
+    tab told of again on the same page leaves no line. None when no page is held: none
+    was yet, where a dropped tab was is not known, or the tab was last on no page on the
+    web.
     """
 
     address: str
@@ -400,12 +402,16 @@ class Sessions:
     browser says of the tab and not from the page. The browser tells of a tab when it is
     opened, with its page, and again as the page loads and whenever its address changes. So
     a line is written only when the site or the path is not those of the page last held for
-    the tab, and never for a tab that was open when the capture began.
+    the tab, and never for a tab that was open when the capture began. Where a tab was
+    when the browser refused to let the capture listen to it is kept for it, so that
+    told of again it leaves a line only if it has gone to another page since.
     """
 
     def __init__(self, emit: Callable[[Event], None]) -> None:
         self._emit = emit
         self._tabs: dict[str, _Tab] = {}
+        # Where a tab was when it was dropped, until it is told of again or closes.
+        self._dropped: dict[str, tuple[str, str] | None] = {}
         self._sessions: dict[str, str] = {}  # a session is one tab's
         self._frames: dict[str, str] = {}  # and holds the documents of one frame
         # What is waited for: the id of a command, and what it is about.
@@ -475,16 +481,23 @@ class Sessions:
             command["sessionId"] = session
         return command
 
-    def _told_of(self, info: object, when: float) -> list[dict[str, Any]]:
+    def _told_of(self, info: object, when: float, *, opened: bool = True) -> list[dict[str, Any]]:
         """A target the browser tells of. A tab is held; it is attached when its context is
         known to be the default one, which may be later.
 
         A tab the browser tells of once the capture is begun has been opened, and a line is
-        written for the page it was opened at. One told of before is a tab that was open when
-        the capture began: the browser tells of every tab that is open before it answers
-        anything, and does so again each time the capture connects. No line is written for
-        it. The page it is on is held as though one had been, so that the tab told of again
-        on that page leaves none, and on another page leaves one.
+        written for the page it was opened at once the browser has been shown to be a
+        person's. One told of before is a tab that was open when the capture began: the
+        browser tells of every tab that is open before it answers anything, and does so
+        again each time the capture connects. No line is written for it. The page it is on
+        is held as though one had been, so that the tab told of again on that page leaves
+        none, and on another page leaves one.
+
+        One told of again after the capture dropped it is not a tab newly opened (opened
+        is False, see _moved). The page it was on when it was dropped is kept for it, and
+        a line is written only if it has gone to another page since: the browser tells of
+        a tab as its page loads and when its title becomes known, and a line for each of
+        those said that the person went to the page the tab was already on.
         """
         if not _is_a_page(info) or info["targetId"] in self._tabs:
             return []
@@ -492,6 +505,10 @@ class Sessions:
         target = info["targetId"]
         tab = _Tab(address, info.get("browserContextId"))
         self._tabs[target] = tab
+        if not opened:
+            # Where it was when it was dropped is kept for it; where that is not known, the
+            # page it is on is held, as though a line had been written for it.
+            tab.page = self._dropped.pop(target, page_of(address))
         if self._ready():
             self._arrived(target, when)
         else:
@@ -700,9 +717,9 @@ class Sessions:
     def _moved(self, info: object, when: float) -> list[dict[str, Any]]:
         """What the browser says of a tab has changed. For a tab that is held, its address is
         kept and a line is written if it went to another page. A page that is not held is
-        told of: the browser says so of a tab when its address changes, and a tab dropped
-        because its attach, its frame or its world was refused is attached again, and so its
-        next document is listened to."""
+        told of, as one not newly opened: the browser says so of a tab when its address
+        changes, and a tab dropped because its attach, its frame or its world was refused
+        is attached again, and so its next document is listened to."""
         if not isinstance(info, Mapping):
             return []
         target = info.get("targetId")
@@ -710,7 +727,7 @@ class Sessions:
             return []
         tab = self._tabs.get(target)
         if tab is None:
-            return self._told_of(info, when)
+            return self._told_of(info, when, opened=False)
         if isinstance(info.get("url"), str):
             tab.address = info["url"]
             self._arrived(target, when)
@@ -744,13 +761,23 @@ class Sessions:
         tab.page = page
 
     def _gone(self, target: object) -> None:
-        self._forget(target if isinstance(target, str) else None)
+        told = target if isinstance(target, str) else None
+        self._forget(told)
+        if told is not None:
+            # A tab that closed is told of no more: where it was is kept no longer.
+            self._dropped.pop(told, None)
 
     def _forget(self, target: str | None) -> None:
         """Forget a held tab: it is no longer listened to, and no longer counted as such.
-        It may be told of again."""
-        tab = self._tabs.pop(target, None) if target is not None else None
-        if tab is not None and tab.session is not None:
+        It may be told of again, and where it was is kept for it until then (_told_of).
+        """
+        if target is None:
+            return
+        tab = self._tabs.pop(target, None)
+        if tab is None:
+            return
+        self._dropped[target] = tab.page
+        if tab.session is not None:
             del self._sessions[tab.session]
             self._frames.pop(tab.session, None)
 
