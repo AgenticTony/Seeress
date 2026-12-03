@@ -6,7 +6,7 @@ Local brains. Your browser. No credits, no cloud, no telemetry.
 agent loop, flows and the capture of what a person does in a page work. It ran
 beside the older logger for three days; since 2026-12-03 the agent that
 `watch-start` installs starts it (see "The capture"). Under them: a lock file,
-1,687 unit and contract tests, 66 tests on a real browser, strict types,
+1,785 unit and contract tests, 76 tests on a real browser, strict types,
 lint, three import contracts and a CI workflow. They pass on the machine this was
 built on (macOS, arm64). The first green run in CI after the search on steps was
 published, on GitHub's macOS runner, is
@@ -68,17 +68,18 @@ The profile decides three things, and each is closed on its own:
 | Control | Proof |
 |---|---|
 | Domain guard fails closed | `tests/unit/test_brain.py` and `test_agent.py`: a client domain and its subdomains remove every cloud endpoint; a page that cannot be read counts as a client page |
-| Door isolation | 57 tests in `tests/unit/test_bodies.py`, and 4 on a real Chromium in `tests/e2e/test_bodies.py` |
+| Door isolation | 58 tests in `tests/unit/test_bodies.py`, and 4 on a real Chromium in `tests/e2e/test_bodies.py` |
 | Allow-listed environments | `tests/unit/test_env.py`; the egress check, which starts Seeress with 21 planted settings. None reaches a child as it was planted: four names reach the browser tool's child by design, three switches with the values Seeress forces, and the library's home, set to a folder of Seeress's own |
 | Model-written code | `seeress/browser_api.py`: the prompt is built from the library's real helper list, and a step may use those helpers and plain builtins only |
 | Browser with no route out | `tests/e2e/test_route.py`, and the egress check, which asks for a page from an address that is not exempt and requires a refusal |
 | Nothing leaves the machine | `tools/egress_check.py`, a step in CI |
-| Only what an event holds leaves the record | `tests/unit/test_activity.py`, `tests/unit/test_capture.py`, `tests/contract/test_contracts.py` and 49 tests on a real browser in `tests/e2e/test_capture.py`: a site, a path without query or fragment, a tab, a second and an action. No title and no query reaches one |
-| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 46 of its 49 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's, and a page a tab is sent to by a script is a line as any other: see the known limits |
+| Only what an event holds leaves the record | `tests/unit/test_activity.py`, `tests/unit/test_capture.py`, `tests/contract/test_contracts.py` and 62 tests in `tests/e2e/test_capture.py`, 54 of them on a real browser: a site, a path without query or fragment, a tab, a second and an action. No title and no query reaches one |
+| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 54 of its 62 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's, and a page a tab is sent to by a script is a line as any other: see the known limits |
 | The steps of a task: a model is told the kinds only, and nothing is remembered | `tests/unit/test_steps.py`, `tests/unit/test_mine.py` and 3 tests on a real browser in `tests/e2e/test_steps.py`: the prompt holds the kinds of the steps and no page or element, a proposal's file holds neither, and a copy-and-paste job between two tabs is found from three days |
 | The capture reaches its browser and nothing else | the egress check's third door: the capture asks no model, and no other machine |
 | No proxy between Seeress and the browser | Each DevTools connection names no proxy: `tests/unit/test_capture.py`, `tests/unit/test_watcher.py`, `tests/unit/test_bodies.py`. Tried on the library: with a proxy named, a loopback address goes to it by default |
-| No proxy between Seeress and a model on this machine | `tests/unit/test_brain.py`: a request to a loopback address is sent through an opener that names no proxy, and a request to any other address the library's way. Tried on the library: with `http_proxy` named, a request to this machine went to the proxy. The egress check plants six proxy names, in both cases, and requires that no door used one |
+| No proxy between Seeress and a model on this machine | `tests/unit/test_brain.py`: a request to a loopback address is sent through an opener that names no proxy, and a request to any other address through one that keeps the environment's proxies. Tried on the library: with `http_proxy` named, a request to this machine went to the proxy. The egress check plants six proxy names, in both cases, and requires that no door used one |
+| No request Seeress makes follows a redirect | Three requests: the capture asks the port of the settings for the browser's address, a door asks whether a browser answers on an address, and the prompt goes to a model. Each goes through an opener that follows no redirect (`seeress/config.py`: `direct_opener`, `NoRedirect`). Tried on 2026-12-03, on two servers of this machine: with the handler the library gives, a server that answered with a redirect sent the request to the other, and the answer from there was taken for the browser's, or for the model's, with the key in its header; and a door was told a browser was where none was. Held in `tests/unit/test_config.py`, `tests/unit/test_bodies.py` and `tests/unit/test_brain.py`, and on two real servers in `tests/e2e/test_capture.py`, `tests/e2e/test_bodies.py` and `tests/e2e/test_brain.py`. A model endpoint that answers with a redirect is reported with its status |
 | The record is for the user alone | `tests/unit/test_activity.py` and `tests/unit/test_capture.py`: the capture's files are `0600`, and the folder is `0700` when it is made and when it is found open. Before, a folder made as every process makes one was left as it was found |
 | A failure is a failure | `tests/unit/test_cli.py`: every command exits 1 and prints the reason, a file that cannot be read or deleted included |
 
@@ -175,8 +176,10 @@ seeress proposal dismiss NAME
 ```
 
 The search for what recurs stops when it holds more than 2,000 sets of sites that come
-back together. A mine then refuses and says to mine fewer hours, as `--hours 168` does. A
-proposal that was kept is shown by `show` without its paths and steps, and says why.
+back together, counted as each set is held. A mine then refuses and says to mine fewer
+hours, as `--hours 168` does. A proposal that was kept is shown by `show` without its
+paths and steps, and says why. When nothing is recorded, the mine says so and names
+`seeress capture-status`, which tells why.
 
 A task inside one site shows its steps:
 
@@ -212,7 +215,7 @@ back under a new name, as a sequence of sites that grows does.
 A proposal is evidence until you write its goal in your own words, and nothing is compiled
 from a model's sentence. What reaches a model about the record is a site, an hour,
 counts and the kinds of the steps, and `mine` asks a model on the same machine only,
-through no proxy.
+through no proxy and following no redirect.
 
 ### The capture
 
@@ -240,22 +243,30 @@ the end. On stderr it says how many events it wrote, and why the last capture en
 
 Only one capture records for a home. A second waits until the first has ended, and records
 nothing until then. A capture started on code from before there was a lock holds none, and
-`watch-start` refuses while one is running: nothing is changed, and it says which process
-to stop. Stop that capture first, then run `watch-start` again.
+`watch-start` refuses while one is running, whatever its report says: `failed` included,
+since a capture that has failed goes on and tries again. Nothing is changed, and it says
+which process to stop. Stop that capture first, then run `watch-start` again.
 
 `seeress watch-start` rewrites the agent, which starts the capture after a reboot and
 whenever it ends. It answers with what the capture says of itself, and not with "running"
-because the file was loaded. On one machine (macOS 27.2.1, 2026-12-03) a capture the
+because the file was loaded. When a step cannot be run at all, it says what is true where
+it stopped: whether anything was changed, which file is in the agent's place, and what is
+loaded at the next sign-in. On one machine (macOS 27.2.1, 2026-12-03) a capture the
 system started was not allowed to read where Chrome publishes its address, where one
 started from a terminal is. It is `refused` then, and `capture-status` names the three
 ways out. The first asks nothing of the system: `port` under `[capture]`, the port Chrome
 listens on (the first line of the file where it publishes its address). The capture asks
-the browser there for its address, on this machine and through no proxy, and connects only
-to a browser's address of this machine on that port. Seen on 2026-12-03: a Chrome 158 that
-Seeress started gave on its port the address its file holds, and the capture, run as a
-process that was refused the file, recorded through it. Not seen yet: a capture the system
-started on a person's own Chrome. The second way is to let the agent's Python in through
-the system's privacy settings. It has not been tried, and the grant is broad: it would let
+the browser there for its address, on this machine, through no proxy and following no
+redirect. The whole ask is bounded: at most 4 KiB is read, the status line and the headers
+counted, and it is given up after two seconds. A browser answers in 592 bytes, in a few
+hundredths of a second (2026-12-03). What answers is used only when it is the address a
+browser gives of itself, as Chrome gives it: `ws://127.0.0.1`, the port asked in decimal,
+and `/devtools/browser/` with an identifier in Chrome's shape (lower-case hex digits,
+8-4-4-4-12), and nothing more. Seen on 2026-12-03: a Chrome 158 that Seeress started gave
+on its port the address its file holds, and the capture, run as a process that was refused
+the file, recorded through it. Not seen yet: a capture the system started on a person's
+own Chrome. The second way is to let the agent's Python in through the system's privacy
+settings. It has not been tried, and the grant is broad: it would let
 any script that interpreter runs read the whole disk. The third is to start the capture
 from a terminal, which needs no setting.
 
@@ -286,9 +297,10 @@ never what a field held:
 A page chooses the address of its tab and the name of its element, so both are bounded: a
 path is cut at 2,048 characters, a tag at 100, and a site of more than 253 makes no event.
 Whether the capture is recording is said in `~/.seeress/watch/capture-status.json`, which
-the capture replaces whole and only it writes. The files of the record are for the user
-alone, and its folder is made so: when it is missing, and when it is there and open, as
-the older logger had left it.
+the capture replaces whole and only it writes. A report whose process is gone, or whose
+number another process has taken since, says that the capture is not running, with what it
+last said. The files of the record are for the user alone, and its folder is made so: when
+it is missing, and when it is there and open, as the older logger had left it.
 
 What it does not do:
 
@@ -320,11 +332,11 @@ uv run ruff check && uv run ruff format --check
 uv run mypy && uv run lint-imports
 ```
 
-Six of the 64 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
+Six of the 76 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
 then `:9223`, for a browser's version before it reads the address Seeress gave it. On a
 machine where your Chrome has remote debugging on, your Chrome is asked for it (see the
-known limits). Measured on 2026-11-26, each test alone under the recording hook: the
-other 50 ask nothing there. The six are the three in `tests/e2e/test_bodies.py` that
+known limits). Measured on 2026-12-03, each test alone under the recording hook: the
+other 70 ask nothing there. The six are the three in `tests/e2e/test_bodies.py` that
 call `bodies.ensure`, one in `tests/e2e/test_capture.py` and two in `tests/e2e/test_route.py`.
 
 Four rules, each learned the hard way:
