@@ -489,7 +489,8 @@ def test_a_paste_into_a_field_is_one_line_and_no_line_for_the_change_it_made(
 
     The browser hands what was pasted with the event, and the field holds it. None of it is in
     the record. What is typed into the field after the paste is another thing, and is a line,
-    as any input is."""
+    as any input is: the field had been reported by nothing since it was focused. One that
+    had been is reported once for that visit of the keyboard, and not again."""
     own, address = browser
     recording = record_on(home, address)
     tab = own.tab(f"{site}/")

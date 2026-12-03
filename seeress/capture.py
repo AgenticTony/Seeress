@@ -25,10 +25,13 @@ a tab went to passes the same gate.
 The record is kept for a number of days and no longer: retention deletes the files of
 the capture whose day is past them, and touches no other file. And the capture says of
 itself, in one file, whether it is recording and since when, or why it is not: status
-reads that file. Why it is not is one of three: down, when Chrome publishes no address;
-refused, when the system will not let this process read where Chrome publishes it; failed,
-when the browser went away. Only one capture records for a home: a second finds the lock
-of the home taken, records nothing, and waits for the first to end.
+reads that file. Why it is not is one of four: down, when Chrome publishes no address or
+the connection to the browser ended; refused, when the system will not let this process
+read where Chrome publishes it; failed, when the capture ended with an error, or when the
+file where Chrome publishes its address could be read and could not be; and stopped, when
+it was stopped. One that is down, refused or failed goes on trying. Only one capture
+records for a home: a second finds the lock of the home taken, records nothing, and waits
+for the first to end.
 
 Nothing here looks for a browser. The capture takes an address, and whose browser is behind
 it is for the caller to know. This module starts nothing on anyone's browser.
@@ -214,7 +217,8 @@ LISTENER = r"""(() => {
       // paste or the cut, and then as the change they made in the field, an input. The one
       // line is the first. An input carries one of the browser's own names for the kind of
       // edit it was, and by those names this second saying is passed over. What is typed
-      // after a paste has another name, and is a line, as any input is.
+      // after a paste has another name, and is a line as any input is: one for a field not
+      // reported since it last got the focus, and none for one that was.
       if (event.inputType === "insertFromPaste" || event.inputType === "deleteByCut") return;
       // A select says that it changed as an input too. It is reported once, as a select.
       if (typing === element || element.localName === "select") return;
@@ -1192,7 +1196,10 @@ def without_the_lock(home: Path, *, alive: Callable[[int], bool] = _alive) -> di
 
 
 # How long the agent's starter waits for the first report of the capture it started, and how
-# often it looks. A capture writes its first report as soon as it holds the lock of the home.
+# often it looks. A capture holds the lock of the home for a moment before it writes
+# anything: the settings are read and the browser's address looked for first. What it
+# writes then may be down, refused or failed, and connected comes only once the browser has
+# answered, which Chrome may keep waiting.
 FIRST_WORD_SECONDS = 10.0
 FIRST_WORD_POLL = 0.2
 

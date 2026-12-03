@@ -1,9 +1,9 @@
 """The activity event: one thing a person did in their browser, and nothing more about them.
 
-The activity record holds more than Seeress needs to find repetitive work. A line of it
-carries a page title and a full address, query included. An event is the part that may be
-used: the site, the path without its query and its fragment, the kind of thing that
-happened, the tab, and the second. What reaches a model is the site, the hour, counts and
+The record of the older logger holds more than Seeress needs to find repetitive work: a
+line of it carries a page title and a full address, query included. An event is the part
+that may be used: the site, the path without its query and its fragment, the kind of thing
+that happened, the tab, and the second. What reaches a model is the site, the hour, counts
 the kinds of the steps of a task: a path and an element are shown to the person and never
 sent. So an event never carries a page title, typed text or a full URL. For the seven kinds
 that happen in a page, an event may also say what was done there: the element's tag, how
@@ -11,14 +11,18 @@ the element is told apart on its page and, for an input, a copy, a cut and a pas
 of the field. It never says what a field held, nor what was copied, cut or pasted.
 
 The shape of an event is contracts/activity-event.schema.json. Event.parse is that schema
-written by hand, and a contract test keeps the two in agreement. read_events turns the lines
-of the record into events, and skips every line that holds none. read_outages and
-read_agent_runs read the same record for the times at which it holds nothing of a person's:
-when the logger could not reach the browser, and when an agent was driving it.
+written by hand, and a contract test keeps the two in agreement.
 
 Seeress writes to the record for three things. write_event writes the events that a listener
-in the page reports, which are events from the start. A note is written of every run of the
-browser tool, which is a run of the agent's, and of how every run of a saved flow ended.
+in the page reports, one line for each. note_agent_run notes every run of the browser tool,
+which is a run of the agent's, and note_flow_run how every run of a saved flow ended.
+
+The record is read back four ways, and nothing is written by any of them. read_events turns
+into events the lines that hold one, and skips every line that holds none: the capture's
+lines, and the older logger's lines that say a tab went to a page. read_outages reads the
+older logger's lines for the times at which it could not reach the browser.
+read_agent_runs and read_flow_runs read the notes: the first so that the miner leaves the
+minutes of a run out of a person's work, the second to say how much a compiled flow ran.
 """
 
 import json
