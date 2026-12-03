@@ -468,6 +468,8 @@ def test_show_prints_the_name_the_status_the_sites_the_evidence_and_the_sentence
         "  sites:  a.example → b.example → c.example",
         "  seen:   on 3 days, in 3 sittings; first 2026-11-16T09:00:00, last"
         " 2026-11-20T09:02:00; usually at hour 9",
+        "  The record holds no path and no step for it today. A proposal is kept for good, and"
+        " the record is not.",
         "  model:  confidence 4: Checks mail.",
     ]
 
@@ -1080,7 +1082,11 @@ def test_what_the_steps_say_wholly_of_the_sites_is_proposed_once(tmp_path: Path)
     assert "  steps:" in report
 
 
-def test_show_of_a_task_inside_one_site_says_its_sites_and_no_step(tmp_path: Path) -> None:
+def test_show_of_a_task_inside_one_site_shows_the_steps_the_record_holds(tmp_path: Path) -> None:
+    """No step and no path is remembered with a proposal: a page and an element belong to the
+    record, which is kept for a number of days. So show reads them from the record again.
+    Before, show said the sites and nothing of the task, and to read its steps again the
+    whole record had to be mined and found in a list that is cut at 25."""
     three_days_of_job(tmp_path)
     mine.mine(tmp_path, None, ask=None, now=NOW)
     (name,) = [file.stem for file in (tmp_path / "proposals").iterdir()]
@@ -1088,7 +1094,57 @@ def test_show_of_a_task_inside_one_site_says_its_sites_and_no_step(tmp_path: Pat
     shown = mine.show(name, tmp_path)
 
     assert "  sites:  erp.example" in shown
+    assert [
+        line for line in shown.splitlines() if "steps:" in line or line.startswith("          ")
+    ] == [
+        '  steps:  1. click  /orders  td[name="qty-#"]  ×3  other tab',
+        '          2. click  /report  input[name="line-#"]  ×3  other tab',
+        '          3. input  /report  input[name="line-#"]  text  ×3',
+        '          4. click  /report  button[data-testid="save"]',
+    ]
+    # And still nothing of a page or an element is in the file of the proposal.
+    kept = (tmp_path / "proposals" / f"{name}.jsonl").read_text(encoding="utf-8")
+    assert "/orders" not in kept and "td[name" not in kept
+
+
+def test_show_shows_the_paths_the_record_holds_for_a_proposal_on_sites(tmp_path: Path) -> None:
+    """The pages seen are those the record holds today, which need not be those of the run
+    that found the proposal."""
+    week(tmp_path)
+    mine.mine(tmp_path, None, ask=None, now=NOW)
+    write(
+        tmp_path,
+        FILE,
+        *[
+            visit(site, at(day, f"09:{place:02d}:00"), "/inbox")
+            for day in THREE_DAYS
+            for place, site in enumerate("abc")
+        ],
+    )
+
+    shown = mine.show(names("abc"), tmp_path)
+
+    assert (
+        "  paths:  a.example: /inbox · b.example: /inbox · c.example: /inbox" in shown.splitlines()
+    )
+
+
+def test_show_says_when_the_record_no_longer_holds_the_evidence(tmp_path: Path) -> None:
+    """The record is kept for a number of days and the proposal for good. When its days are
+    past, show says that the record holds nothing, instead of showing nothing."""
+    three_days_of_job(tmp_path)
+    mine.mine(tmp_path, None, ask=None, now=NOW)
+    (name,) = [file.stem for file in (tmp_path / "proposals").iterdir()]
+    for file in (tmp_path / "watch").iterdir():
+        file.unlink()
+
+    shown = mine.show(name, tmp_path)
+
     assert "steps" not in shown and "/orders" not in shown
+    assert (
+        "  The record holds no path and no step for it today. A proposal is kept for good, and"
+        " the record is not." in shown.splitlines()
+    )
 
 
 def test_the_report_says_when_a_task_goes_on_past_its_fiftieth_step(tmp_path: Path) -> None:

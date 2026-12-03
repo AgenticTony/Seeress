@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import miner, steps
 from .activity import (
+    Event,
     FlowRun,
     Interval,
     Schedule,
@@ -101,16 +102,12 @@ def mine(
     days than a proposal holds is left out, and the report says how many.
     """
     moment = time.time() if now is None else now
-    events = read_events(home, hours, now=moment)
+    events, kept, outages, sittings = _read(home, hours, moment)
     if not events:
         raise MiningError(_nothing_found(home, hours))
-    outages = read_outages(home, hours, now=moment)
-    runs = read_agent_runs(home, hours, now=moment)
-    kept = miner.without_runs(events, runs)
     # A settings file Seeress cannot read stops the mine: never a default slipped in.
     schedule = load_settings(home).capture.schedule
     gaps = miner.gaps(kept, outages, now=moment, schedule=schedule)
-    sittings = miner.sessions(kept, outages=outages)
     found = _candidates(sittings)
     too_long = [candidate for candidate in found if candidate.days > DAYS_AT_MOST]
     dismissed = {proposal.name for proposal in every(home) if proposal.status == "dismissed"}
@@ -153,6 +150,22 @@ def _nothing_found(home: Path, hours: float | None) -> str:
         f"no activity is recorded under {home / 'watch'}{when}. Check two things: is the"
         " activity logger running, and is remote debugging allowed in Chrome."
     )
+
+
+def _read(
+    home: Path, hours: float | None, moment: float
+) -> tuple[list[Event], list[Event], list[Interval], list[Session]]:
+    """The record under home as the mine and show both read it: every event, then the events
+    that are a person's once the agent's runs are taken out, the outages, and the sittings.
+
+    With hours, only the last hours before moment are read. The runs are taken out before
+    the sittings are found, so that a run is never one half of a sitting.
+    """
+    events = read_events(home, hours, now=moment)
+    outages = read_outages(home, hours, now=moment)
+    runs = read_agent_runs(home, hours, now=moment)
+    kept = miner.without_runs(events, runs)
+    return events, kept, outages, miner.sessions(kept, outages=outages)
 
 
 def _candidates(sittings: Sequence[Session]) -> list[Candidate]:
@@ -335,6 +348,15 @@ def _proposal_lines(proposal: Proposal, candidate: Candidate | None, *, home: Pa
 
 # ------------------------------------------------------ the proposal commands ---
 
+# The lines every proposal starts with: its name, its sites, and where and when it was seen.
+_NAME_SITES_AND_SEEN = 3
+
+# What show says of a proposal whose evidence the record no longer holds.
+NO_EVIDENCE = (
+    "  The record holds no path and no step for it today. A proposal is kept for good, and"
+    " the record is not."
+)
+
 
 def _home(home: Path | None) -> Path:
     """The Seeress home: the one given, or the one the settings name."""
@@ -342,10 +364,33 @@ def _home(home: Path | None) -> Path:
 
 
 def show(name: str, home: Path | None = None) -> str:
-    """One proposal as the report of mine prints it, but without its evidence: the paths and
-    the steps are those of the run that found it, and are not remembered with it."""
+    """One proposal as the report of mine prints it: its name, its sites, its evidence and
+    its goal.
+
+    No path and no step is remembered with a proposal, for a page and an element belong to
+    the record, which is kept for a number of days. So its evidence is read from the record
+    again, as a mine would find it now. When the record holds none, the proposal says so and
+    says the rest.
+    """
     home = _home(home)
-    return "\n".join(_proposal_lines(remembered(home, name), None, home=home)) + "\n"
+    found = _evidence(home, name)
+    lines = _proposal_lines(remembered(home, name), found, home=home)
+    if found is None:
+        lines.insert(_NAME_SITES_AND_SEEN, NO_EVIDENCE)
+    return "\n".join(lines) + "\n"
+
+
+def _evidence(home: Path, name: str, *, now: float | None = None) -> Candidate | None:
+    """The candidate a proposal was made from, found in the record under home as a mine
+    finds it now, or None when the record no longer holds it.
+
+    No model is asked and no proposal is remembered. All the record is read, and what
+    recurs is looked for by name among all of it: a candidate left out of the list of a
+    mine is found here as well as one in it.
+    """
+    moment = time.time() if now is None else now
+    *_, sittings = _read(home, None, moment)
+    return next((found for found in _candidates(sittings) if name_of(found) == name), None)
 
 
 def set_goal(name: str, goal: str | None = None, home: Path | None = None) -> str:
