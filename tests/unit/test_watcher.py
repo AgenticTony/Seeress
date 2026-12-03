@@ -8,12 +8,15 @@ capture is tested as the swap makes it.
 import asyncio
 import json
 import os
+import plistlib
 import runpy
+import stat
 import subprocess
 import sys
 import time
 import warnings
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -168,6 +171,33 @@ def record_launchctl(monkeypatch: pytest.MonkeyPatch, commands: list[list[str]])
     monkeypatch.setattr(subprocess, "run", fake_run)
 
 
+class Refused:
+    """What launchctl answered to one of its asks."""
+
+    def __init__(self, returncode: int, stderr: str = "") -> None:
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def launchctl_as(
+    monkeypatch: pytest.MonkeyPatch, commands: list[list[str]], answers: dict[str, object]
+) -> None:
+    """launchctl answering as told, by the step it is asked for. Any other ask is answered
+    well."""
+
+    def run(args: list[str], **kwargs: object) -> object:
+        commands.append(args)
+        return answers.get(args[1], Done())
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def the_agent_file(plist: Path) -> dict[str, Any]:
+    """What the agent's file says, read by the system's own reader for its format."""
+    said: dict[str, Any] = plistlib.loads(plist.read_bytes())
+    return said
+
+
 SINCE = "2026-12-03T18:00:00"
 BEFORE = "2026-12-03T17:00:00"
 WHEN = activity.epoch(SINCE)
@@ -231,13 +261,22 @@ def test_start_makes_the_agent_start_the_capture_and_prints_its_first_word(
     answer = watcher.start()
 
     plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
-    text = plist.read_text()
-    assert f"<string>{capture.interpreter()}</string>" in text
-    assert "<string>-m</string><string>seeress.capture</string>" in text
-    assert f"<string>--home</string><string>{config.seeress_home()}</string>" in text
-    assert "seeress.watcher" not in text
-    assert f"<string>{config.seeress_home()}/watch/logger.log</string>" in text
-    assert "<key>KeepAlive</key><true/>" in text
+    named = config.seeress_home()
+    assert the_agent_file(plist) == {
+        "Label": "ai.seeress.spike-watch",
+        "ProgramArguments": [
+            capture.interpreter(),
+            "-m",
+            "seeress.capture",
+            "--home",
+            str(named),
+        ],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(named / "watch" / "logger.log"),
+        "StandardErrorPath": str(named / "watch" / "logger.log"),
+    }
+    assert "seeress.watcher" not in plist.read_text()
     assert commands == the_agent(plist)
     assert answer == f"{NOW_STARTS}\n{RECORDING}\nstop -> seeress watch-stop"
 
@@ -422,22 +461,166 @@ def test_the_watcher_run_as_a_module_starts_the_capture(monkeypatch: pytest.Monk
     assert asked == [["--home", "/nowhere", "--seconds", "1"]]
 
 
-def test_a_failed_load_is_reported(
+def test_start_names_a_home_with_an_ampersand_in_its_name(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent's file is in a format of its own, where an ampersand means something. Written
+    by hand as text, a home with one in its name made a file no reader would take, and by then
+    the agent that was there had been unloaded."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
+    named = home / "Tom & Jerry" / ".seeress"
+    monkeypatch.setenv("SEERESS_HOME", str(named))
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert the_agent_file(plist)["ProgramArguments"][-2:] == ["--home", str(named)]
+    assert commands == the_agent(plist)
+    assert answer.startswith(NOW_STARTS)
+
+
+def test_start_names_an_absolute_home_whatever_folder_it_runs_from(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SEERESS_HOME may be named relative to a folder, as a shell allows. The agent does not
+    run in that folder: given the name as it was, it would look for the home where it is not,
+    and record into another, or nowhere."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
+    monkeypatch.setenv("SEERESS_HOME", "a home beside")
+    monkeypatch.chdir(home)
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    named = home / "a home beside"
+    assert the_agent_file(plist)["ProgramArguments"][-2:] == ["--home", str(named)]
+    assert the_agent_file(plist)["StandardOutPath"] == str(named / "watch" / "logger.log")
+    assert f"Its log: {named / 'watch' / 'logger.log'}" in answer
+
+
+def test_a_file_that_cannot_be_written_changes_nothing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new file is written beside the old one first. Only when it is whole is the agent
+    before unloaded, and the file put in its place. A write that fails leaves the agent as it
+    was: loaded, and with the file it had."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("the file the agent before was loaded from")
+    (plist.parent / "ai.seeress.spike-watch.plist.new").mkdir()  # nothing can be written there
+
+    answer = watcher.start()
+
+    assert commands == []
+    assert plist.read_text() == "the file the agent before was loaded from"
+    assert answer.startswith("Nothing was changed: the agent's file could not be written.")
+
+
+def test_the_new_file_is_whole_before_anything_is_unloaded(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order of it: written beside the old one, then unloaded, then put in its place, then
+    loaded. Read at the moment of the unloading, the file beside is the whole of the new
+    one."""
+    commands: list[list[str]] = []
+    seen: list[object] = []
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+
+    def run(args: list[str], **kwargs: object) -> Done:
+        commands.append(args)
+        if args[1] == "unload":
+            pending = plist.with_name(plist.name + ".new")
+            seen.append(plistlib.loads(pending.read_bytes()) if pending.exists() else None)
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
+
+    watcher.start()
+
+    assert seen == [the_agent_file(plist)]
+    assert not plist.with_name(plist.name + ".new").exists()
+    assert commands == the_agent(plist)
+
+
+def test_start_makes_the_folder_of_the_log_for_the_user_alone(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent writes what the capture says into a log under the folder of the record, which
+    the system does not make for it. The starter makes it before the agent is loaded, private
+    as every folder of the record is. Looked for at the loading: later, the capture's own lock
+    makes the folder too, and would hide its absence."""
+    commands: list[list[str]] = []
+    watch = config.seeress_home() / "watch"
+    made: list[bool] = []
+
+    def run(args: list[str], **kwargs: object) -> Done:
+        commands.append(args)
+        if args[1] == "load":
+            made.append(watch.is_dir() and stat.S_IMODE(watch.stat().st_mode) == 0o700)
+            capture.write_status(
+                config.seeress_home(), "connected", None, events=0, last_event=None, now=WHEN
+            )
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert not watch.exists()
+
+    watcher.start()
+
+    assert made == [True]
+
+
+def test_a_failed_load_is_reported_and_says_that_nothing_records(
     home: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The home is asked for, though every test has one: this test runs `start()`, which
-    writes a file under it. Once it did not, and rewrote the real logger's LaunchAgent file."""
+    """The home is asked for, though every test has one: this test runs `start()`, which writes
+    a file under it. Once it did not, and rewrote the real logger's LaunchAgent file.
 
-    class Failed:
-        returncode = 1
-        stderr = "service already loaded"
+    When the loading fails, the system is asked whether an agent is loaded. None is: nothing
+    records, and that is said with what there is to do about it."""
+    commands: list[list[str]] = []
+    launchctl_as(
+        monkeypatch,
+        commands,
+        {"load": Refused(1, "service already loaded"), "list": Refused(113, "Could not find")},
+    )
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
 
-    def fake_run(args: list[str], **kwargs: object) -> Failed:
-        return Failed()
+    answer = watcher.start()
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == [*the_agent(plist), ["launchctl", "list", "ai.seeress.spike-watch"]]
+    assert answer == (
+        "launchctl load failed: service already loaded. Nothing records now: no agent is"
+        " loaded. The file is written; run seeress watch-start again to load it. Its log:"
+        f" {config.seeress_home()}/watch/logger.log"
+    )
 
-    assert watcher.start() == "launchctl load failed: service already loaded"
+
+def test_a_failed_load_with_the_agent_before_still_loaded_says_which_is_at_work(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loading failed, and the agent before was not unloaded: it is the one at work, as
+    it was loaded. The new file is written and will be loaded at the next sign-in. Said as
+    "nothing records" would have sent the person to look for a fault that was not there."""
+    commands: list[list[str]] = []
+    launchctl_as(monkeypatch, commands, {"load": Refused(1, "service already loaded")})
+    monkeypatch.setattr(capture, "FIRST_WORD_SECONDS", 0.0)
+
+    answer = watcher.start()
+
+    assert answer == (
+        "launchctl load failed: service already loaded. The agent before is still loaded, as"
+        " it was. The new file is written, and is loaded at the next sign-in, or now:"
+        " seeress watch-stop, then seeress watch-start."
+    )
 
 
 def test_stop_unloads_and_removes_the_agent(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

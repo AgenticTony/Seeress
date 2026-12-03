@@ -22,6 +22,7 @@ mining happens in analyze(), offline, on your own file.
 import asyncio
 import json
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -217,33 +218,56 @@ def start() -> str:
     answered is what the capture then says of itself. Before, "running" was said as soon as
     launchctl had loaded the file: loaded on 2026-11-25, its logger recorded nothing from
     2026-12-02 on, and nothing said so.
+
+    The new file is written beside the old one, whole, before anything is unloaded, and put in
+    its place only then: a write that fails leaves the agent as it was. It is written by the
+    system's own writer for its format, so a home with an ampersand in its name is no fault,
+    and it names the home absolute, whatever folder this was run from. When the loading
+    fails, the system is asked whether an agent is loaded, and the answer says which is at
+    work: the one before, on the file it had, or none.
     """
-    home = config.seeress_home()
+    home = Path(os.path.abspath(config.seeress_home()))
     before = capture.reported_by(home)
-    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-    plist.parent.mkdir(parents=True, exist_ok=True)
-    watch = activity.private_folder(home / "watch")
     py = capture.interpreter()
-    content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{LABEL}</string>
-  <key>ProgramArguments</key><array>
-    <string>{py}</string><string>-m</string><string>seeress.capture</string>
-    <string>--home</string><string>{home}</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>{watch}/logger.log</string>
-  <key>StandardErrorPath</key><string>{watch}/logger.log</string>
-</dict></plist>
-"""
-    subprocess.run(["launchctl", "unload", str(plist)], capture_output=True)
-    plist.write_text(content)
-    loaded = subprocess.run(["launchctl", "load", str(plist)], capture_output=True, text=True)
-    if loaded.returncode != 0:
-        return f"launchctl load failed: {loaded.stderr.strip()}"
-    return "\n".join([NOW_STARTS, _the_capture_says(home, before), STOP])
+    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    watch = activity.private_folder(home / "watch")
+    agent = {
+        "Label": LABEL,
+        "ProgramArguments": [py, "-m", "seeress.capture", "--home", str(home)],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(watch / "logger.log"),
+        "StandardErrorPath": str(watch / "logger.log"),
+    }
+    pending = plist.with_name(f"{plist.name}.new")
+    try:
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_bytes(plistlib.dumps(agent))
+    except OSError as error:
+        return f"Nothing was changed: the agent's file could not be written. {error}"
+    try:
+        subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, text=True)
+        os.replace(pending, plist)
+        loaded = subprocess.run(["launchctl", "load", str(plist)], capture_output=True, text=True)
+    except OSError as error:
+        return (
+            f"Nothing records now: {error}. The agent is written and not loaded. Its log:"
+            f" {watch / 'logger.log'}"
+        )
+    if loaded.returncode == 0:
+        return "\n".join([NOW_STARTS, _the_capture_says(home, before), STOP])
+    failed = f"launchctl load failed: {loaded.stderr.strip()}"
+    still = subprocess.run(["launchctl", "list", LABEL], capture_output=True, text=True)
+    if still.returncode == 0:
+        return (
+            f"{failed}. The agent before is still loaded, as it was. The new file is written,"
+            " and is loaded at the next sign-in, or now: seeress watch-stop, then seeress"
+            " watch-start."
+        )
+    return (
+        f"{failed}. Nothing records now: no agent is loaded. The file is written; run seeress"
+        f" watch-start again to load it. Its log: {watch / 'logger.log'}"
+    )
 
 
 def _the_capture_says(home: Path, before: int | None) -> str:
