@@ -6,10 +6,12 @@ ignored setting could be the one that keeps client pages away from a cloud model
 
 import errno
 import http.client
+import io
 import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -453,6 +455,55 @@ def test_the_port_is_asked_through_no_proxy_and_a_bounded_length_is_read(
     given = [handler for handler in built[0] if isinstance(handler, urllib.request.ProxyHandler)]
     assert [getattr(handler, "proxies", "not a ProxyHandler") for handler in given] == [{}]
     assert answered.reads == [config.ANSWER_AT_MOST]
+
+
+def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What listens on the port is trusted to be the browser, and is not known to be. An
+    answer that sends the ask elsewhere, to another port or to another machine, is not
+    followed: the opener Python builds by default follows one, and so took another server's
+    answer (tried on 2026-12-03, on two servers of this machine). So the ask is made by an
+    opener that refuses a redirect, as it refuses a proxy. The ask itself is a double here:
+    what is held is what the opener does with the answer. The answer of the port is handed to
+    the opener as the loop hands it: a body, which the redirect handler of the library reads
+    before it sends the ask on."""
+    built: list[urllib.request.OpenerDirector] = []
+    build = urllib.request.build_opener
+
+    def built_as_given(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+        opener = build(*handlers)
+        built.append(opener)
+        return opener
+
+    sent_on: list[str] = []
+
+    def opened(
+        self: urllib.request.OpenerDirector, url: str, timeout: float | None = None
+    ) -> Answered:
+        sent_on.append(url)
+        return Answered(SAID_BY_THE_BROWSER.encode())
+
+    monkeypatch.setattr(urllib.request, "build_opener", built_as_given)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+
+    assert config.address_on(9333) is not None
+
+    (opener,) = built
+    asked = urllib.request.Request("http://127.0.0.1:9333/json/version")
+    asked.timeout = config.ASK_SECONDS  # set by the opener when it opens a request
+    elsewhere_to = (
+        "http://127.0.0.1:1/json/version",  # another port of this machine
+        "https://example.com/json/version",  # another machine
+        "ftp://127.0.0.1/json/version",  # a scheme the library follows too
+    )
+    for code in (301, 302, 303, 307, 308):
+        for other in elsewhere_to:
+            elsewhere = http.client.HTTPMessage()
+            elsewhere["Location"] = other
+            with pytest.raises(urllib.error.HTTPError):
+                opener.error("http", asked, io.BytesIO(b""), code, "a redirect", elsewhere)
+    assert sent_on == ["http://127.0.0.1:9333/json/version"]
 
 
 # ------------------------------------------------------- capture settings ---

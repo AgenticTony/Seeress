@@ -1716,6 +1716,61 @@ def test_a_capture_the_file_is_refused_to_finds_the_browser_on_the_port_of_the_s
     assert "refused" not in err
 
 
+def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed() -> None:
+    """The whole way, on two servers of this machine: the one on the port answers with a
+    redirect to the other, which answers as a browser would, naming the port that was asked.
+    The other is not asked, and there is no address. No browser is started."""
+    asked: list[str] = []
+    port_asked: list[int] = []
+    other_port: list[int] = []
+
+    class Other(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append("another port")
+            said = json.dumps(
+                {"webSocketDebuggerUrl": f"ws://127.0.0.1:{port_asked[0]}/devtools/browser/none"}
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    class Redirecting(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append("the port")
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{other_port[0]}/json/version")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    other = ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    other_port.append(other.server_address[1])
+    first = ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    port_asked.append(first.server_address[1])
+    threads = [
+        threading.Thread(target=server.serve_forever, daemon=True) for server in (other, first)
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        assert config.address_on(port_asked[0]) is None
+    finally:
+        for server in (first, other):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join(timeout=5)
+
+    assert asked == ["the port"]
+
+
 def test_the_home_of_a_test_refuses_the_user_s_own_chrome(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -39,6 +39,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 from urllib.parse import urlsplit
 
 from .activity import Schedule
@@ -204,9 +205,9 @@ def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | N
     port is asked only from the file's refusal: the file is Chrome's word about this
     user's own browser, where a port is a number in a settings file.
 
-    This machine alone is asked, through no proxy, and the answer is used only when it is
-    a browser's address of this machine on that port. None when nothing answers, or when
-    what answers is not that.
+    This machine alone is asked, through no proxy, and no answer sends the ask elsewhere. The
+    answer is used only when it is a browser's address of this machine on that port. None when
+    nothing answers, or when what answers is not that.
     """
     ask = ask if ask is not None else _ask_loopback
     try:
@@ -231,12 +232,41 @@ def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | N
     return given
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """In place of the redirect handler an opener is built with, which sends a request
+    wherever an answer names: to another port, or to another machine. With this one, an
+    answer that sends the request elsewhere raises, as an answer that is not expected does.
+
+    What listens on a port of this machine is trusted to be what the settings say, and is not
+    known to be. The capture asks on such a port for the browser's address, a door asks
+    whether a browser answers on one, and a model on this machine is asked with the prompt:
+    sent elsewhere from there, it would leave the machine, past the guard that lets a client
+    page speak only to a model on this machine.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        return None
+
+
+def direct_opener() -> urllib.request.OpenerDirector:
+    """An opener that asks this machine alone: it names no proxy, and it follows no redirect. A
+    named proxy would stand between Seeress and what it asks, and see what is sent, as it would
+    for a door (seeress.env)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
 def _ask_loopback(url: str) -> str:
-    """Ask this machine, through no proxy: a named one would stand between the capture and
-    the browser, as it would for a door (seeress.env). Returns what was answered, read a
-    bounded length. Raises what the ask raises."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(url, timeout=ASK_SECONDS) as answer:
+    """Ask this machine, through no proxy and following no redirect (direct_opener). Returns
+    what was answered, read a bounded length. Raises what the ask raises."""
+    with direct_opener().open(url, timeout=ASK_SECONDS) as answer:
         raw: bytes = answer.read(ANSWER_AT_MOST)
     return raw.decode("utf-8")
 
