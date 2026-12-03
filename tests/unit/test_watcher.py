@@ -6,6 +6,7 @@ capture is tested as the swap makes it.
 """
 
 import asyncio
+import errno
 import json
 import os
 import plistlib
@@ -183,11 +184,14 @@ def launchctl_as(
     monkeypatch: pytest.MonkeyPatch, commands: list[list[str]], answers: dict[str, object]
 ) -> None:
     """launchctl answering as told, by the step it is asked for. Any other ask is answered
-    well."""
+    well. An OSError is raised, as when the tool cannot be run."""
 
     def run(args: list[str], **kwargs: object) -> object:
         commands.append(args)
-        return answers.get(args[1], Done())
+        answer = answers.get(args[1], Done())
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
 
     monkeypatch.setattr(subprocess, "run", run)
 
@@ -228,6 +232,23 @@ HOLDS_NO_LOCK = (
 
 def the_agent(plist: Path) -> list[list[str]]:
     return [[step.format(plist=plist) for step in command] for command in THE_AGENT]
+
+
+NOT_RUN = OSError(errno.ENOENT, "No such file or directory", "launchctl")
+
+
+def the_file_beside_gone_at_the_unloading(
+    monkeypatch: pytest.MonkeyPatch, commands: list[list[str]], plist: Path
+) -> None:
+    """The system answering as it does, and the file written beside gone by the time it is to
+    be put in its place. The replace is the system's own, and fails as the system makes it."""
+
+    def run(args: list[str], **kwargs: object) -> Done:
+        commands.append(args)
+        plist.with_name(plist.name + ".new").unlink()
+        return Done()
+
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def written_by(home: Path, pid: int) -> None:
@@ -714,6 +735,137 @@ def test_a_failed_load_with_the_agent_before_still_loaded_says_which_is_at_work(
         "launchctl load failed: service already loaded. The agent before is still loaded, as"
         " it was. The new file is written, and is loaded at the next sign-in, or now:"
         " seeress watch-stop, then seeress watch-start."
+    )
+
+
+def test_an_unloading_that_cannot_be_run_changes_nothing_and_says_so(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool of the system could not be run to unload the agent before. Nothing was changed:
+    that agent is as it was, and the new file written beside is taken away. Until 2026-12-03
+    this was said as "nothing records now", and the new file as written: the person was sent
+    to look for a capture that was down while the agent before was at work."""
+    commands: list[list[str]] = []
+    launchctl_as(monkeypatch, commands, {"unload": NOT_RUN})
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("the file the agent before was loaded from")
+
+    answer = watcher.start()
+
+    assert commands == [["launchctl", "unload", str(plist)]]
+    assert plist.read_text() == "the file the agent before was loaded from"
+    assert not plist.with_name(plist.name + ".new").exists()
+    assert answer == (
+        "Nothing was changed: the agent before could not be unloaded."
+        " [Errno 2] No such file or directory: 'launchctl'"
+    )
+
+
+@pytest.mark.skipif(not hasattr(stat, "UF_IMMUTABLE"), reason="the system has no immutable flag")
+def test_a_new_file_that_cannot_be_put_in_its_place_is_not_said_to_be_in_it(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent before is unloaded, and the new file cannot be put in its place: on the real
+    filesystem, over a file made immutable, which is the system's own refusal and leaves both
+    files as they were (seen on 2026-12-03). The file in place is the one before, and it is
+    what is loaded at the next sign-in. Until 2026-12-03 this was said as "the agent is written
+    and not loaded": the person was told that the new one would start at the next sign-in,
+    and it is the one before that does."""
+    commands: list[list[str]] = []
+    record_launchctl(monkeypatch, commands)
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("the file the agent before was loaded from")
+    os.chflags(plist, stat.UF_IMMUTABLE)
+    try:
+        answer = watcher.start()
+    finally:
+        os.chflags(plist, 0)
+
+    assert commands == [["launchctl", "unload", str(plist)]]
+    assert plist.read_text() == "the file the agent before was loaded from"
+    assert not plist.with_name(plist.name + ".new").exists()
+    assert answer == (
+        "Nothing records now: the agent before is unloaded, and the new file could not be put"
+        f" in its place. [Errno 1] Operation not permitted: '{plist}.new' -> '{plist}'"
+        " The file in place is the one before, and it is loaded at the next sign-in. Run"
+        " seeress watch-start again."
+    )
+
+
+def test_when_no_file_was_in_place_none_is_said_to_be_loaded_at_the_next_sign_in(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start ever: no file of an agent's was in place, and the one written beside is
+    gone by the time it is to be put there, so the replace fails as the system makes it fail.
+    Nothing is in place, and nothing is loaded at the next sign-in."""
+    commands: list[list[str]] = []
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert not plist.parent.exists()
+    the_file_beside_gone_at_the_unloading(monkeypatch, commands, plist)
+
+    answer = watcher.start()
+
+    assert commands == [["launchctl", "unload", str(plist)]]
+    assert not plist.exists()
+    assert not plist.with_name(plist.name + ".new").exists()
+    assert answer == (
+        "Nothing records now: the agent before is unloaded, and the new file could not be put"
+        " in its place. [Errno 2] No such file or directory:"
+        f" '{plist}.new' -> '{plist}' No file is in place, and no agent is loaded at the next"
+        " sign-in. Run seeress watch-start again."
+    )
+
+
+def test_a_loading_that_cannot_be_run_is_said_and_the_new_file_is_in_its_place(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent before is unloaded and the new file is in its place, and the tool of the
+    system could not be run to load it. Nothing records now, and the file is loaded at the
+    next sign-in: this is the one case where "written and not loaded" was true. Now it says
+    that the file is in its place, and what to do."""
+    commands: list[list[str]] = []
+    launchctl_as(monkeypatch, commands, {"load": NOT_RUN})
+
+    answer = watcher.start()
+
+    plist = home / AGENT_DIR / "ai.seeress.spike-watch.plist"
+    assert commands == the_agent(plist)  # the loading was asked for, and could not be run
+    assert the_agent_file(plist)["Label"] == "ai.seeress.spike-watch"
+    assert not plist.with_name(plist.name + ".new").exists()
+    assert answer == (
+        "Nothing records now: launchctl could not be run to load the agent. [Errno 2] No such"
+        " file or directory: 'launchctl' The new file is in its place and is not loaded: it"
+        " is loaded at the next sign-in, or now: seeress watch-start again. Its log:"
+        f" {config.seeress_home()}/watch/logger.log"
+    )
+
+
+def test_a_new_file_that_cannot_be_taken_away_is_said_to_be_left(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new file could not be taken away either. It is said, with its name: nothing reads
+    a file of that name there, and the next start writes over it."""
+    commands: list[list[str]] = []
+    launchctl_as(monkeypatch, commands, {"unload": NOT_RUN})
+    pending = home / AGENT_DIR / "ai.seeress.spike-watch.plist.new"
+    unlink = Path.unlink
+
+    def refusing(self: Path, missing_ok: bool = False) -> None:
+        if self == pending:
+            raise OSError(errno.EACCES, "Permission denied")
+        unlink(self, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+
+    answer = watcher.start()
+
+    assert pending.is_file()
+    assert answer == (
+        "Nothing was changed: the agent before could not be unloaded."
+        " [Errno 2] No such file or directory: 'launchctl' The new file is left beside, as"
+        " ai.seeress.spike-watch.plist.new: it is read by nothing."
     )
 
 

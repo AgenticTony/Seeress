@@ -224,6 +224,17 @@ def _another_capture(said: dict[str, Any]) -> str:
     )
 
 
+def _taken_away(pending: Path) -> str:
+    """Take away the new file, written beside the old one and not put in its place. What is
+    said when it could not be taken away: nothing reads it, and the next start writes over it."""
+    try:
+        pending.unlink()
+    except OSError:
+        if pending.exists():
+            return f" The new file is left beside, as {pending.name}: it is read by nothing."
+    return ""
+
+
 def start() -> str:
     """Write the agent and load it. Returns what to tell the person.
 
@@ -238,7 +249,10 @@ def start() -> str:
     system's own writer for its format, so a home with an ampersand in its name is no fault,
     and it names the home absolute, whatever folder this was run from. When the loading
     fails, the system is asked whether an agent is loaded, and the answer says which is at
-    work: the one before, on the file it had, or none.
+    work: the one before, on the file it had, or none. When a step cannot be run at all, the
+    answer says what is true where it stopped (until 2026-12-03 all three were said as one):
+    before the unloading, nothing was changed; after it, nothing records, and the answer says
+    which file is in the agent's place and what is loaded at the next sign-in.
 
     Nothing is changed while a capture that holds no lock is running for the home: one
     started by hand on code from before there was a lock. The agent's would record beside it,
@@ -274,11 +288,29 @@ def start() -> str:
         return f"Nothing was changed: the agent's file could not be written. {error}"
     try:
         subprocess.run(["launchctl", "unload", str(plist)], capture_output=True, text=True)
+    except OSError as error:
+        left = _taken_away(pending)
+        return f"Nothing was changed: the agent before could not be unloaded. {error}{left}"
+    try:
         os.replace(pending, plist)
+    except OSError as error:
+        there = (
+            "The file in place is the one before, and it is loaded at the next sign-in"
+            if plist.is_file()
+            else "No file is in place, and no agent is loaded at the next sign-in"
+        )
+        left = _taken_away(pending)
+        return (
+            "Nothing records now: the agent before is unloaded, and the new file could not be"
+            f" put in its place. {error} {there}. Run seeress watch-start again.{left}"
+        )
+    try:
         loaded = subprocess.run(["launchctl", "load", str(plist)], capture_output=True, text=True)
     except OSError as error:
         return (
-            f"Nothing records now: {error}. The agent is written and not loaded. Its log:"
+            "Nothing records now: launchctl could not be run to load the agent."
+            f" {error} The new file is in its place and is not loaded: it is loaded at the"
+            " next sign-in, or now: seeress watch-start again. Its log:"
             f" {watch / 'logger.log'}"
         )
     if loaded.returncode == 0:
