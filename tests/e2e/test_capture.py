@@ -42,6 +42,9 @@ QUERY = "a-query-that-must-never-be-written"
 TYPED = "Qx7-violet-orchid-9Z"
 # When this module was loaded: after the process that runs it began, before any of its tests.
 LOADED_AT = time.time()
+# A browser's number, in the shape Chrome gives one: the capture takes an address from a
+# port only in that shape (seeress.config.address_on).
+A_NUMBER = "00000000-0000-4000-8000-000000000000"
 
 PAGE = f"""<!doctype html>
 <html><head><title>{TITLE}</title><meta charset="utf-8"></head>
@@ -1828,7 +1831,7 @@ def test_an_answer_whose_headers_pass_the_bound_is_read_to_the_bound_and_no_furt
     class Padding(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             said = json.dumps(
-                {"webSocketDebuggerUrl": f"ws://127.0.0.1:{ports[0]}/devtools/browser/none"}
+                {"webSocketDebuggerUrl": f"ws://127.0.0.1:{ports[0]}/devtools/browser/{A_NUMBER}"}
             ).encode("utf-8")
             try:
                 # every line written raw and in order: the handler's own headers go out last

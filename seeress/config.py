@@ -200,6 +200,18 @@ def chrome_address() -> str:
     return f"ws://127.0.0.1:{port.strip()}{ws_path.strip()}"
 
 
+# The address a browser gives of itself on its port, as Chrome gives it (seen on 2026-12-03,
+# on a Chrome 158 that Seeress started): the loopback address by number, the port in decimal,
+# and the path of a browser with its number. Nothing else is taken. A name, or another
+# address of this machine, may be another listener than the one that answered; a path that
+# ends as a tab's is another endpoint; and a query, a fragment or a user would be carried
+# into the reason the connection was refused, which is logged. The capture asks by number, and
+# is answered by it.
+BROWSER_ON_PORT = re.compile(
+    r"ws://127\.0\.0\.1:(\d{1,5})/devtools/browser/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+)
+
+
 def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | None:
     """The address the browser gives of itself on a port of this machine, or None.
 
@@ -211,8 +223,10 @@ def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | N
     user's own browser, where a port is a number in a settings file.
 
     This machine alone is asked, through no proxy, and no answer sends the ask elsewhere. The
-    answer is used only when it is a browser's address of this machine on that port. None when
-    nothing answers, or when what answers is not that.
+    answer is used only when it is the address a browser gives of itself, as Chrome gives it
+    (BROWSER_ON_PORT): ws://127.0.0.1, the port asked in decimal, and /devtools/browser/ with
+    a number in Chrome's shape, and nothing more. None when nothing answers, or when what
+    answers is not that.
     """
     ask = ask if ask is not None else _ask_loopback
     try:
@@ -224,17 +238,8 @@ def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | N
     given = said.get("webSocketDebuggerUrl")
     if not isinstance(given, str):
         return None
-    try:
-        parts = urlsplit(given)
-        if parts.port != port:
-            return None
-    except ValueError:  # a port in the address that is none
-        return None
-    if parts.scheme != "ws" or not is_loopback(given):
-        return None
-    if not parts.path.startswith("/devtools/browser/"):
-        return None
-    return given
+    found = BROWSER_ON_PORT.fullmatch(given)
+    return given if found is not None and found[1] == str(port) else None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
