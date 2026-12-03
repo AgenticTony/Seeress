@@ -12,8 +12,15 @@ The site and the path come from the browser, not from the page. The capture take
 the address the browser last gave for the tab, without the query and the fragment. So no
 page can say what site it is on.
 
+One line is also written for each page a tab goes to, as the browser tells of it: the site,
+the path, the tab and the second, and nothing else. No title is ever read. And no line is
+written for a tab that was open when the capture began, or when it connected again: the
+browser tells of every tab that is open before it answers anything else, and a line for each
+would say that the person went to pages they were already on.
+
 Before an event is written it passes a gate: only in the schedule, and no more than two
-hundred a minute from one tab. What is refused is counted and not written.
+hundred a minute from one tab. What is refused is counted and not written. A line for a page
+a tab went to passes the same gate.
 
 The record is kept for a number of days and no longer: retention deletes the files of
 the capture whose day is past them, and touches no other file. And the capture says of
@@ -235,13 +242,54 @@ LISTENER = r"""(() => {
 """
 
 
+def page_of(address: str) -> tuple[str, str] | None:
+    """The site and the path of an address the browser gave for a tab, as an event names them,
+    or None when the address is no page on the web: its scheme is not http or https, it names
+    no host, or it cannot be split. The query, the fragment, the user information and the port
+    are left out."""
+    try:
+        parts = urlsplit(address)
+        host = parts.hostname
+    except ValueError:  # an address Python cannot split, such as "https://[::1"
+        return None
+    if parts.scheme not in ("http", "https") or host is None:
+        return None
+    return host.removeprefix("www."), activity.path_at_most(parts.path or "/")
+
+
+def navigation_for(address: str, target: str, when: float) -> Event | None:
+    """The event of a tab's having gone to the page at address, or None when the address is no
+    page on the web or names a site that an event cannot hold.
+
+    target is the tab's identifier and when the second, in seconds since the epoch. The event
+    says the site, the path, the tab and the second. It has no action: what was done in the
+    page is for the listener in the page to report.
+    """
+    page = page_of(address)
+    if page is None:
+        return None
+    site, path = page
+    try:
+        return Event.parse(
+            {
+                "v": 1,
+                "ts": activity.clock(when),
+                "kind": "navigate",
+                "site": site,
+                "path": path,
+                "target": target[:8],
+            }
+        )
+    except ValueError:
+        return None
+
+
 def event_for(payload: str, address: str, target: str, when: float) -> Event | None:
     """The event in what the listener of a tab reported, or None when there is none.
 
     payload is what came through the binding. address is the address the browser last gave
     for the tab, and target the tab's identifier. when is the second, in seconds since the
-    epoch. The site and the path are taken from the address, without its query and its
-    fragment, its user information and its port.
+    epoch. The site and the path are taken from the address as page_of takes them.
 
     An address that is no page on the web makes no event. So does a payload that is not JSON,
     or not of the shape the schema asks for: the action is read by the same rules that read
@@ -249,22 +297,20 @@ def event_for(payload: str, address: str, target: str, when: float) -> Event | N
     """
     try:
         action: object = json.loads(payload)
-        parts = urlsplit(address)
-    except ValueError:  # not JSON, or an address Python cannot split, such as "https://[::1"
+    except ValueError:  # not JSON
         return None
-    if not isinstance(action, dict) or parts.scheme not in ("http", "https"):
+    page = page_of(address)
+    if not isinstance(action, dict) or page is None:
         return None
-    host = parts.hostname
-    if host is None:
-        return None
+    site, path = page
     try:
         return Event.parse(
             {
                 "v": 1,
                 "ts": activity.clock(when),
                 "kind": action.get("type"),
-                "site": host.removeprefix("www."),
-                "path": activity.path_at_most(parts.path or "/"),
+                "site": site,
+                "path": path,
                 "target": target[:8],
                 "action": action,
             }
@@ -279,12 +325,20 @@ def event_for(payload: str, address: str, target: str, when: float) -> Event | N
 @dataclass
 class _Tab:
     """What the capture holds for one tab: the address the browser last gave for it, the
-    context it is in, and its session once it is attached."""
+    context it is in, its session once it is attached, and the page last held for it.
+
+    page is the site and the path of that page, as an event names them. It is the page whose
+    line was last written for the tab, and for a tab that was open when the capture began it
+    is the page the tab was on, held as though a line had been written for it. A tab told of
+    again on the same page leaves no line. None when no page is held: none was yet, or the
+    tab was last on no page on the web.
+    """
 
     address: str
     context: object
     session: str | None = None
     attaching: bool = False
+    page: tuple[str, str] | None = None
 
 
 def _is_a_page(info: object) -> TypeGuard[Mapping[str, Any]]:
@@ -315,6 +369,12 @@ class Sessions:
     for its main frame. The listener is put into the world of that frame, and put in again
     whenever a new document is made there. It is not registered as a script for new
     documents: a browser does not run such a script in a world of its own.
+
+    A line is written for each page a tab of the default context goes to, from what the
+    browser says of the tab and not from the page. The browser tells of a tab when it is
+    opened, with its page, and again as the page loads and whenever its address changes. So
+    a line is written only when the site or the path is not those of the page last held for
+    the tab, and never for a tab that was open when the capture began.
     """
 
     def __init__(self, emit: Callable[[Event], None]) -> None:
@@ -362,14 +422,14 @@ class Sessions:
             return []
         identifier = message.get("id")
         if identifier is not None:
-            return self._answered(identifier, message.get("result"), message.get("error"))
+            return self._answered(identifier, message.get("result"), message.get("error"), when)
         method, params = message.get("method"), message.get("params")
         if not isinstance(method, str) or not isinstance(params, Mapping):
             return []
         if method == "Target.targetCreated":
-            return self._told_of(params.get("targetInfo"))
+            return self._told_of(params.get("targetInfo"), when)
         if method == "Target.targetInfoChanged":
-            return self._moved(params.get("targetInfo"))
+            return self._moved(params.get("targetInfo"), when)
         elif method == "Target.targetDestroyed":
             self._gone(params.get("targetId"))
         elif method == "Runtime.executionContextCreated":
@@ -389,14 +449,28 @@ class Sessions:
             command["sessionId"] = session
         return command
 
-    def _told_of(self, info: object) -> list[dict[str, Any]]:
+    def _told_of(self, info: object, when: float) -> list[dict[str, Any]]:
         """A target the browser tells of. A tab is held; it is attached when its context is
-        known to be the default one, which may be later."""
+        known to be the default one, which may be later.
+
+        A tab the browser tells of once the capture is begun has been opened, and a line is
+        written for the page it was opened at. One told of before is a tab that was open when
+        the capture began: the browser tells of every tab that is open before it answers
+        anything, and does so again each time the capture connects. No line is written for
+        it. The page it is on is held as though one had been, so that the tab told of again
+        on that page leaves none, and on another page leaves one.
+        """
         if not _is_a_page(info) or info["targetId"] in self._tabs:
             return []
         address = info["url"] if isinstance(info.get("url"), str) else ""
-        self._tabs[info["targetId"]] = _Tab(address, info.get("browserContextId"))
-        return self._attach(info["targetId"])
+        target = info["targetId"]
+        tab = _Tab(address, info.get("browserContextId"))
+        self._tabs[target] = tab
+        if self._ready():
+            self._arrived(target, when)
+        else:
+            tab.page = page_of(address)
+        return self._attach(target)
 
     def _attach(self, target: str) -> list[dict[str, Any]]:
         """Attach a held tab, if the browser has been shown to be a person's and not
@@ -422,7 +496,9 @@ class Sessions:
         in a private window is in it, and names it."""
         return self._context_known and context == self._default_context
 
-    def _answered(self, identifier: object, result: object, error: object) -> list[dict[str, Any]]:
+    def _answered(
+        self, identifier: object, result: object, error: object, when: float
+    ) -> list[dict[str, Any]]:
         """The answer to a command: to an attach, to the frame tree of a tab, to a world."""
         if not isinstance(identifier, int) or isinstance(identifier, bool):
             return []
@@ -431,7 +507,9 @@ class Sessions:
         if "defaultBrowserContextId" in result or "browserContextIds" in result:
             return self._context_named(result)
         if "targetInfos" in result:
-            return [command for info in result["targetInfos"] for command in self._told_of(info)]
+            return [
+                command for info in result["targetInfos"] for command in self._told_of(info, when)
+            ]
         if "cookies" in result:
             return self._cookies_named(result)
         waiting = self._pending.pop(identifier, None)
@@ -585,20 +663,44 @@ class Sessions:
         self._context_known = True
         return [command for target in list(self._tabs) for command in self._attach(target)]
 
-    def _moved(self, info: object) -> list[dict[str, Any]]:
-        """What the browser says of a tab has changed. Only its address is kept, for a tab
-        that is held. A page that is not held is told of: the browser says so of a tab when
-        its address changes, and a tab dropped because its attach, its frame or its world
-        was refused is attached again, and so its next document is listened to."""
+    def _moved(self, info: object, when: float) -> list[dict[str, Any]]:
+        """What the browser says of a tab has changed. For a tab that is held, its address is
+        kept and a line is written if it went to another page. A page that is not held is
+        told of: the browser says so of a tab when its address changes, and a tab dropped
+        because its attach, its frame or its world was refused is attached again, and so its
+        next document is listened to."""
         if not isinstance(info, Mapping):
             return []
         target = info.get("targetId")
-        tab = self._tabs.get(target) if isinstance(target, str) else None
+        if not isinstance(target, str):
+            return []
+        tab = self._tabs.get(target)
         if tab is None:
-            return self._told_of(info)
+            return self._told_of(info, when)
         if isinstance(info.get("url"), str):
             tab.address = info["url"]
+            self._arrived(target, when)
         return []
+
+    def _arrived(self, target: str, when: float) -> None:
+        """The tab has gone to the page its address now names, and a line is written for it
+        when it is another page than the one last held for the tab.
+
+        The browser tells of a tab again when the page's title becomes known, when only the
+        query or the fragment of the address changes, and when the page is loaded again. The
+        query and the fragment are left out of an event, so none of these is another page. A
+        tab that goes to no page on the web, the empty page or one of the browser's own, has
+        no page held after it: coming back to the page it was on is a navigation.
+        """
+        tab = self._tabs[target]
+        if not self._is_own(tab.context):
+            return
+        page = page_of(tab.address)
+        if page is not None and page != tab.page:
+            event = navigation_for(tab.address, target, when)
+            if event is not None:
+                self._emit(event)
+        tab.page = page
 
     def _gone(self, target: object) -> None:
         self._forget(target if isinstance(target, str) else None)

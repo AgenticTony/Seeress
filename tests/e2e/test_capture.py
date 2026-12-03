@@ -127,9 +127,24 @@ class Recording:
 
 
 def record_on(home: Path, address: str) -> Recording:
-    """The capture started on the browser, once its first tab is listened to."""
+    """The capture started on the browser, and waited for until it has begun.
+
+    A browser tells of the tabs that are open before it answers the first commands of the
+    capture, and the capture has begun once it has attached them. A tab opened after that
+    leaves a line for its page. One opened before is a tab the capture found open, and leaves
+    none. So a tab is opened on the empty page, which leaves no line either way, and the
+    capture is listened for in it. Before this wait, which of the two a test's tab was
+    depended on a race of milliseconds.
+    """
     recording = Recording(address, home)
     recording.start()
+    own = Browser(address)
+    try:
+        probe = own.tab("about:blank")
+        listened(probe)
+        probe.close()
+    finally:
+        own.close()
     return recording
 
 
@@ -221,7 +236,12 @@ def test_a_page_in_a_second_context_of_the_browser_is_not_captured(
             10,
         )
 
-        assert [event.path for event in recording.events()] == ["/open"]
+        # A line for the page the tab was opened at, and the click on it. And nothing for
+        # the page of the other context: neither a line for its page nor for the click.
+        assert [(event.kind, event.path) for event in recording.events()] == [
+            ("navigate", "/open"),
+            ("click", "/open"),
+        ]
     finally:
         open_page.close()
         private.close()
@@ -258,9 +278,9 @@ def test_a_click_inside_a_frame_is_not_the_person_s_click(
         until(lambda: len(recording.of_kind("click")) == 1, "the click in the page", 10)
         waited_a_moment()
 
-        assert [event.action and event.action.fingerprint for event in recording.events()] == [
-            'button[data-testid="save"]'
-        ]
+        assert [
+            event.action and event.action.fingerprint for event in recording.of_kind("click")
+        ] == ['button[data-testid="save"]']
     finally:
         tab.close()
         recording.stop()
@@ -304,9 +324,13 @@ def test_the_digits_of_a_name_are_replaced_and_an_id_with_digits_is_no_name(
         listened(tab)
         tab.type_text(TYPED, 'input[name="field-4711"]')
         tab.click("#btn-9")
-        until(lambda: recording.kinds() == ["input", "click"], "an input and a click", 10)
+        until(
+            lambda: recording.kinds() == ["navigate", "input", "click"],
+            "the line of the page, an input and a click",
+            10,
+        )
 
-        named, placed = (event.action for event in recording.events())
+        _, named, placed = (event.action for event in recording.events())
         assert named is not None and named.fingerprint == 'input[name="field-####"]'
         assert placed is not None
         assert placed.fingerprint == (
@@ -383,7 +407,8 @@ def test_a_select_is_reported_once_as_a_select(
         (event,) = until(lambda: recording.of_kind("select"), "a select event", 10)
         waited_a_moment()
 
-        assert recording.kinds() == ["select"]  # and once: not the input a select also fires
+        # The line of the page, then the select once: not the input a select also fires.
+        assert recording.kinds() == ["navigate", "select"]
         assert event.action == activity.Action("select", "select", 'select[name="country"]', None)
     finally:
         tab.close()
@@ -426,7 +451,7 @@ def test_the_page_s_own_scripts_can_neither_see_the_listener_nor_report_in_its_p
         tab.click('[data-testid="save"]')
         until(lambda: len(recording.of_kind("click")) == 2, "the second click", 10)
 
-        assert recording.kinds() == ["click", "click"]
+        assert recording.kinds() == ["navigate", "click", "click"]
         assert "forged" not in recording.written()
     finally:
         tab.close()
@@ -451,6 +476,12 @@ def test_a_page_open_before_the_capture_started_is_listened_to(
             return recording.of_kind("click")
 
         until(a_click, "a click on a page that was already open", 10)
+        waited_a_moment()
+        # And no line for a navigation. The browser told of the tab before it answered the
+        # first commands of the capture, and a tab the capture found open is not a page the
+        # person went to while it watched.
+        assert recording.of_kind("navigate") == []
+        assert recording.of_kind("click")
     finally:
         tab.close()
         if "recording" in locals():
@@ -473,36 +504,69 @@ def test_a_navigation_keeps_the_listener(
         tab.click('[data-testid="save"]')
         until(lambda: len(recording.of_kind("click")) == 2, "the click on the second page", 10)
 
-        assert [event.path for event in recording.events()] == ["/", "/second"]
+        assert [(event.kind, event.path) for event in recording.events()] == [
+            ("navigate", "/"),
+            ("click", "/"),
+            ("navigate", "/second"),
+            ("click", "/second"),
+        ]
     finally:
         tab.close()
         recording.stop()
 
 
-def test_a_navigation_alone_is_no_event(
+def test_a_navigation_leaves_one_line_and_the_title_is_in_no_line(
     home: Path, browser: tuple[Browser, str], site: str
 ) -> None:
-    """The older logger writes a line for each change of a tab's address. The capture does
-    not: a line is written for a click, an input, a submit or a select inside a page. A day
-    of reading and navigating shows nothing in the capture's record. Found on the first run
-    beside the older logger, on 2026-11-26: by eight it held 88 navigations, the capture none."""
+    """The plan's test. A line is written for each page a tab goes to, as the older logger
+    wrote one. Until 2026-12-03 the capture wrote none: a line was written for a click, an
+    input, a submit or a select inside a page, so a day of reading and navigating showed
+    nothing in its record. Found on the first run beside the older logger, on 2026-11-26:
+    by eight the one held 88 navigations, and the other none.
+
+    The line says the site, the path without its query and its fragment, the tab and the
+    second. The browser gives the title of the page with its address, and no line holds it.
+    """
     own, address = browser
     recording = record_on(home, address)
     tab = own.tab(f"{site}/")
     try:
         listened(tab)
+        (opened,) = recording.events()  # the page the tab was opened at
+        assert opened.kind == "navigate"
+
         tab.go(f"{site}/second?token={QUERY}#top")
         listened(tab)
         waited_a_moment()
 
-        assert recording.events() == []
-        assert list((home / "watch").glob("activity-*.jsonl")) == []
+        (first, second) = recording.events()
+        assert first == opened
+        assert (second.kind, second.site, second.path, second.target, second.action) == (
+            "navigate",
+            "127.0.0.1",
+            "/second",
+            tab.id[:8],
+            None,
+        )
+        # The browser tells of the tab again when only the fragment or the query of its
+        # address changes. Neither is another page, and neither leaves a line.
+        tab.run("location.hash = 'another'")
+        tab.run("history.pushState({}, '', '/second?token=again')")
+        waited_a_moment()
+        assert recording.events() == [first, second]
+        written = recording.written()
+        nothing_of(QUERY, written)
+        assert TITLE not in written
+        assert [path.name for path in (home / "watch").iterdir()] == [
+            f"activity-{time.strftime('%Y%m%d')}.jsonl"
+        ]
 
         # And the page it came to is listened to: the first click there is an event, with
         # that page's site and path.
         tab.click('[data-testid="save"]')
         (event,) = until(lambda: recording.of_kind("click"), "a click event", 10)
         assert (event.site, event.path) == ("127.0.0.1", "/second")
+        assert recording.events() == [first, second, event]
     finally:
         tab.close()
         recording.stop()
@@ -518,7 +582,8 @@ def test_stopping_the_capture_ends_its_thread_and_the_page_is_listened_to_no_mor
     try:
         listened(tab)
         tab.click('[data-testid="save"]')
-        (heard,) = until(lambda: recording.of_kind("click"), "a click before the stop", 10)
+        until(lambda: recording.of_kind("click"), "a click before the stop", 10)
+        before = recording.events()  # the line of the page, and the click
         alive = recording.recorder.running
         assert alive is True
 
@@ -528,7 +593,7 @@ def test_stopping_the_capture_ends_its_thread_and_the_page_is_listened_to_no_mor
         assert recording.recorder.error is None
         tab.click('[data-testid="save"]')
         waited_a_moment()
-        assert recording.events() == [heard]  # the one from before, and no more
+        assert recording.events() == before  # what there was before, and no more
     finally:
         tab.close()
         recording.stop()  # and a second stop is nothing
@@ -582,7 +647,9 @@ def test_a_browser_that_carries_the_marker_is_attached_to_nothing_and_the_captur
     tool, through bodies.ensure, on the browser Seeress started for the client door."""
     own, address = browser
     bodies.ensure("client", headless=True)
-    recording = record_on(home, address)
+    # Not record_on: it waits for the capture to begin, and this one ends before it can.
+    recording = Recording(address, home)
+    recording.start()
     tab = own.tab(f"{site}/")
     try:
         until(lambda: recording.recorder.error, "the capture to end", 10)
@@ -679,10 +746,10 @@ def test_the_title_of_a_page_is_nowhere_in_what_the_capture_wrote(
         tab.click('[data-testid="save"]')
         tab.click('button[type="submit"]')
         until(
-            lambda: recording.kinds() == ["input", "click", "click", "submit"],
-            "an input, two clicks and a submit",
+            lambda: recording.kinds() == ["navigate", "input", "click", "click", "submit"],
+            "the line of the page, an input, two clicks and a submit",
             10,
-        )  # and not merely four events of any kind
+        )  # and not merely five events of any kind
     finally:
         tab.close()
         recording.stop()
@@ -1028,7 +1095,8 @@ def test_a_click_a_page_s_script_makes_is_not_taken_for_a_person_s(
         for _ in range(5):
             tab.click_by_script('[data-testid="save"]')
         waited_a_moment()
-        assert recording.events() == []
+        # Nothing but the line of the page the tab was opened at.
+        assert recording.kinds() == ["navigate"]
 
         tab.click('[data-testid="save"]')  # the browser's own click, as a mouse makes it
         (event,) = until(lambda: recording.of_kind("click"), "a click event", 10)
@@ -1053,7 +1121,8 @@ def test_an_input_a_page_s_script_makes_is_not_taken_for_a_person_s(
             " field.dispatchEvent(new Event('input', {bubbles: true})); }"
         )
         waited_a_moment()
-        assert recording.events() == []
+        # Nothing but the line of the page the tab was opened at.
+        assert recording.kinds() == ["navigate"]
 
         tab.type_text(TYPED, 'input[name="query"]')
         (event,) = until(lambda: recording.of_kind("input"), "an input event", 10)
@@ -1078,7 +1147,8 @@ def test_a_change_a_page_s_script_makes_on_a_select_is_not_taken_for_a_person_s(
             " select.dispatchEvent(new Event('change', {bubbles: true}));"
         )
         waited_a_moment()
-        assert recording.events() == []
+        # Nothing but the line of the page the tab was opened at.
+        assert recording.kinds() == ["navigate"]
 
         tab.pick("select", "s")  # back to Sweden, as a keyboard chooses: a change that is real
         (event,) = until(lambda: recording.of_kind("select"), "a select event", 10)
@@ -1212,8 +1282,8 @@ def test_an_image_s_description_and_a_field_s_hint_name_no_element(
         tab.click("#picture-1")
         tab.type_text(TYPED, "#hinted-1")
         until(
-            lambda: recording.kinds() == ["click", "input"] or recording.recorder.error,
-            "a click and an input",
+            lambda: recording.kinds() == ["navigate", "click", "input"] or recording.recorder.error,
+            "the line of the page, a click and an input",
             10,
         )
     finally:
@@ -1221,7 +1291,7 @@ def test_an_image_s_description_and_a_field_s_hint_name_no_element(
         recording.stop()
 
     assert recording.recorder.error is None, repr(recording.recorder.error)
-    placed, typed = recording.events()
+    _, placed, typed = recording.events()
     assert placed.action is not None and typed.action is not None
     assert placed.action.fingerprint.startswith(
         "html:nth-child(1)>body:nth-child(2)>img:nth-child("

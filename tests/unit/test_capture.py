@@ -643,7 +643,20 @@ def test_a_page_of_the_default_context_is_attached_and_listened_to() -> None:
     # The commands hold the listener, and nothing the browser said about the page.
     assert TITLE not in json.dumps(held.sent)
     assert QUERY not in json.dumps(held.sent)
-    assert held.events == []
+    # What was written is the one line for the page the tab was opened at, and the title
+    # is in no line.
+    assert [event.as_dict() for event in held.events] == [
+        {
+            "v": 1,
+            "ts": TS,
+            "kind": "navigate",
+            "site": "example.org",
+            "path": "/a",
+            "target": T1[:8],
+        }
+    ]
+    assert TITLE not in json.dumps([event.as_dict() for event in held.events])
+    assert QUERY not in json.dumps([event.as_dict() for event in held.events])
 
 
 def test_each_new_document_in_the_tab_is_listened_to_again() -> None:
@@ -774,17 +787,17 @@ def test_an_event_is_written_when_the_listener_of_a_tab_reports() -> None:
 
     assert held.hears(said("S1", payload())) == []
 
-    assert held.events == [
-        activity.Event(
-            1,
-            TS,
-            "click",
-            "example.org",
-            "/a",
-            T1[:8],
-            activity.Action("click", "button", 'button[data-testid="save"]', None),
-        )
-    ]
+    (line, event) = held.events
+    assert line.kind == "navigate"  # the page the tab was opened at
+    assert event == activity.Event(
+        1,
+        TS,
+        "click",
+        "example.org",
+        "/a",
+        T1[:8],
+        activity.Action("click", "button", 'button[data-testid="save"]', None),
+    )
     written = json.dumps([event.as_dict() for event in held.events])
     assert TITLE not in written
     assert QUERY not in written
@@ -797,7 +810,8 @@ def test_the_site_and_path_are_what_the_browser_last_said_of_the_tab() -> None:
     held.hears(changed(info(url="https://other.example/b?x=2")))
     held.hears(said("S1", payload()))
 
-    (event,) = held.events
+    assert [event.kind for event in held.events] == ["navigate", "navigate", "click"]
+    (event,) = [event for event in held.events if event.kind == "click"]
     assert (event.site, event.path) == ("other.example", "/b")
 
 
@@ -807,7 +821,7 @@ def test_the_address_is_kept_from_before_a_tab_is_attached() -> None:
     held.hears(answer(command["id"], {"sessionId": "S1"}))
     held.hears(said("S1", payload()))
 
-    (event,) = held.events
+    (event,) = [event for event in held.events if event.kind == "click"]
     assert (event.site, event.path) == ("first.example", "/one")
 
 
@@ -815,6 +829,122 @@ def test_a_page_whose_address_is_no_page_on_the_web_writes_no_event() -> None:
     held = Held()
     held.attach(url="about:blank")
     held.hears(said("S1", payload()))
+
+    assert held.events == []
+
+
+# ------------------------------------------------------- a line for a navigation ---
+
+
+def lines(held: Held) -> list[tuple[str, str | None, str]]:
+    """Every event the capture has written so far, as its kind, its tab and its path."""
+    return [(event.kind, event.target, event.path) for event in held.events]
+
+
+def test_a_tab_opened_at_a_page_leaves_one_line_for_it() -> None:
+    """The browser tells of a tab as it is opened, with the page it is opened at. One line
+    says so: the site, the path without its query and its fragment, the tab and the second.
+    No title is in it, and it names no action."""
+    held = Held()
+
+    held.attach(url=f"https://example.org/inbox/7?q={QUERY}#top")
+
+    assert held.events == [
+        activity.Event(1, TS, "navigate", "example.org", "/inbox/7", T1[:8], None)
+    ]
+    written = json.dumps(held.events[0].as_dict())
+    assert TITLE not in written
+    assert QUERY not in written
+
+
+def test_a_tab_that_goes_to_another_page_leaves_one_line_and_no_more() -> None:
+    """The browser tells of a tab again as its page loads, when its title becomes known, when
+    only the query or the fragment of its address changes, and when the page is loaded again.
+    None of these is another page, and none leaves a line."""
+    held = Held()
+    held.attach(url="https://example.org/one")
+
+    for url in (
+        "https://example.org/two?x=2",  # another page
+        "https://example.org/two?x=2",  # told of again as its title became known
+        "https://example.org/two?x=3",  # the query alone
+        "https://example.org/two?x=3#top",  # the fragment alone
+        "https://www.example.org/two?x=3#top",  # the same page, as an event names it
+        "https://user:word@example.org:8443/two?x=3#top",  # and the same again
+    ):
+        assert held.hears(changed(info(url=url))) == []
+
+    assert lines(held) == [("navigate", T1[:8], "/one"), ("navigate", T1[:8], "/two")]
+
+
+def test_a_tab_that_leaves_the_web_and_comes_back_to_a_page_leaves_a_line_again() -> None:
+    """The empty page and a page of the browser's own are no page on the web: neither leaves
+    a line, and the page the tab was on is no longer held for it. So coming back to that page
+    is a navigation."""
+    held = Held()
+    held.attach(url="https://example.org/one")
+
+    assert held.hears(changed(info(url="about:blank"))) == []
+    assert held.hears(changed(info(url="chrome://settings/clearBrowserData"))) == []
+    assert lines(held) == [("navigate", T1[:8], "/one")]
+
+    assert held.hears(changed(info(url="https://example.org/one"))) == []
+
+    assert lines(held) == [("navigate", T1[:8], "/one"), ("navigate", T1[:8], "/one")]
+
+
+def test_a_tab_open_when_the_capture_begins_leaves_no_line() -> None:
+    """The browser tells of the tabs already open before it has answered the first commands of
+    the capture, and tells of them all again each time the capture connects. A line for each
+    would say that the person went to pages they were already on, once for every start and
+    every reconnect."""
+    held = Held(info(url="https://example.org/one"), info(T2, url="https://two.example/b"))
+
+    assert held.events == []
+    # The page each is on is held all the same: told of again, it leaves no line, and another
+    # page leaves one.
+    assert held.hears(changed(info(url="https://example.org/one?x=1"))) == []
+    assert held.hears(changed(info(url="https://example.org/two"))) == []
+    assert lines(held) == [("navigate", T1[:8], "/two")]
+
+
+def test_a_tab_told_of_before_the_browser_has_answered_leaves_no_line() -> None:
+    """As a real browser tells of the tabs already open: before it has answered any of the
+    first commands, the one that names its default context included."""
+    written: list[activity.Event] = []
+    sessions = capture.Sessions(written.append)
+    contexts_id, _, targets_id, cookies_id = (command["id"] for command in sessions.opens())
+
+    assert sessions.hears(created(info(url="https://example.org/one")), WHEN) == []
+    assert sessions.hears(created(info(T2, url="https://two.example/b")), WHEN) == []
+    assert sessions.hears(answer(contexts_id, contexts()), WHEN) == []  # held for the cookies
+    assert sessions.hears(answer(targets_id, targets(info(), info(T2))), WHEN) == []
+    (first, second) = sessions.hears(answer(cookies_id, cookies()), WHEN)
+    assert [command["method"] for command in (first, second)] == ["Target.attachToTarget"] * 2
+    sessions.hears(answer(first["id"], {"sessionId": "S1"}), WHEN)
+    sessions.hears(answer(second["id"], {"sessionId": "S2"}), WHEN)
+
+    assert sessions.listened == frozenset({T1, T2})
+    assert written == []
+
+
+def test_a_page_in_a_second_context_of_the_browser_leaves_no_line() -> None:
+    held = Held()
+
+    assert held.hears(created(info(url="https://example.org/private", context=OTHER))) == []
+    assert held.hears(changed(info(url="https://example.org/private/two", context=OTHER))) == []
+    assert held.events == []
+
+
+def test_a_tab_that_names_no_context_leaves_no_line() -> None:
+    """A tab that names no context cannot be said to be the browser's own: it may be the tab
+    of a private window."""
+    held = Held()
+    about = info(url="https://example.org/private")
+    del about["browserContextId"]
+
+    assert held.hears(created(about)) == []
+    assert held.hears(changed(about)) == []
 
     assert held.events == []
 
@@ -829,7 +959,7 @@ def test_a_tab_that_went_away_is_no_longer_listened_to() -> None:
 
     held.hears(said("S1", payload()))
 
-    assert held.events == []
+    assert [event.kind for event in held.events] == ["navigate"]  # the page it was opened at
 
 
 def test_a_tab_whose_attach_was_refused_is_dropped() -> None:
@@ -939,7 +1069,8 @@ def test_two_tabs_attaching_at_once_are_each_answered() -> None:
     assert held.sessions.listened == frozenset({T1, T2})
     held.hears(said("S2", payload()))
     held.hears(said("S1", payload()))
-    assert [(event.target, event.site) for event in held.events] == [
+    clicks = [event for event in held.events if event.kind == "click"]
+    assert [(event.target, event.site) for event in clicks] == [
         (T2[:8], "two.example"),
         (T1[:8], "example.org"),
     ]
@@ -957,16 +1088,18 @@ def test_two_tabs_attaching_at_once_are_each_answered() -> None:
 def test_what_no_listener_of_the_capture_said_makes_no_event(message: dict[str, Any]) -> None:
     held = Held()
     held.attach()
+    written = list(held.events)
 
     held.hears(message)
 
-    assert held.events == []
+    assert held.events == written
 
 
 def test_a_message_that_says_nothing_the_capture_uses_is_ignored() -> None:
     held = Held()
     held.attach()
     before = held.methods()
+    written = list(held.events)
 
     messages: tuple[object, ...] = (
         {"params": {}},
@@ -989,7 +1122,7 @@ def test_a_message_that_says_nothing_the_capture_uses_is_ignored() -> None:
 
     for message in messages:
         assert held.hears(message) == []
-    assert held.events == []
+    assert held.events == written
     assert held.sessions.listened == frozenset({T1})
     assert held.methods() == before
 

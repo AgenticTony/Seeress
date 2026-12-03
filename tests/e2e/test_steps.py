@@ -147,8 +147,9 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
     source: str,
     element: str,
 ) -> None:
-    """What the capture writes for the job is four steps once its rounds are one, and the same
-    four on three days are one proposal, with no value of the job in the record."""
+    """What the capture writes for the job is a line for each of the two pages the tabs were
+    opened at, and four steps once its rounds are one. The same four on three days are one
+    proposal, with no value of the job in the record."""
     _Handler.named, _Handler.source_is_a_grid = named, source_is_a_grid
     own, address = browser
     recording = record_on(home, address)
@@ -160,6 +161,9 @@ def test_a_copy_and_paste_job_between_two_tabs_is_found_from_three_days(
     nothing_of("amount-9137", recording.written())
 
     assert [(event.kind, event.path) for event in recorded] == [
+        ("navigate", "/orders"),
+        ("navigate", "/report"),
+    ] + [
         ("click", "/orders"),
         ("click", "/report"),
         ("input", "/report"),
