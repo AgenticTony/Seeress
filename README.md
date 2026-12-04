@@ -6,8 +6,8 @@ Local brains. Your browser. No credits, no cloud, no telemetry.
 agent loop, flows and the capture of what a person does in a page work. It ran
 beside the older logger for three days; since 2026-12-03 the agent that
 `watch-start` installs starts it (see "The capture"). Under them: a lock file,
-1,785 unit and contract tests, 76 tests on a real browser, strict types,
-lint, three import contracts and a CI workflow. They pass on the machine this was
+1,788 unit and contract tests, 77 in the browser suite, strict types, lint,
+three import contracts and a CI workflow. They pass on the machine this was
 built on (macOS, arm64). The first green run in CI after the search on steps was
 published, on GitHub's macOS runner, is
 [45851658608](https://github.com/AgenticTony/Seeress/actions/runs/45851658608):
@@ -15,13 +15,17 @@ lint, types, three import contracts, 1,593 unit and contract tests, 59 on a real
 browser, and the egress check clean on every door.
 
 **Not verified.** The personal door's acceptance was last proven on a throwaway Chromium
-that stands where your Chrome does, not on your Chrome. The capture has recorded on one
-person's own Chrome. A copy, a cut and a paste are proven only by handing its listener
-the events: no real one has been made on a person's browser yet. And no capture started
-by the system has recorded yet: on one machine the system does not let it read where
-Chrome publishes its address. A port in the settings is the way out that asks nothing of
-the system (see "The capture"). It was seen working in a process the file was refused
-to, and not yet in a capture the system started.
+that stands where your Chrome does, not on your Chrome. A copy, a cut and a paste are
+proven only by handing its listener the events: no real one has been made on a person's
+browser yet. The capture has recorded on one person's own Chrome, from a terminal and,
+since 2026-12-04, from the agent: a capture the system started, refused for sixteen
+minutes, connected without a restart and wrote 52 events in its first minutes of input
+(6 of them navigations). On one machine (macOS 27.2.1) the system does not let a capture
+it starts read where Chrome publishes its address, and `capture-status` names the ways
+out (see "The capture"). A port in the settings asks nothing of the system, and is a way
+out for a browser started with remote debugging as a flag only: on 2026-12-04 a person's
+own Chrome 158 gave nothing on it. The other two ways are Full Disk Access for the
+agent's Python, and a capture started from a terminal.
 
 **Verified end-to-end 2026-11-20**: nemotron (Ollama) drove a real browser task
 start-to-finish through the client (local-only) profile.
@@ -73,8 +77,8 @@ The profile decides three things, and each is closed on its own:
 | Model-written code | `seeress/browser_api.py`: the prompt is built from the library's real helper list, and a step may use those helpers and plain builtins only |
 | Browser with no route out | `tests/e2e/test_route.py`, and the egress check, which asks for a page from an address that is not exempt and requires a refusal |
 | Nothing leaves the machine | `tools/egress_check.py`, a step in CI |
-| Only what an event holds leaves the record | `tests/unit/test_activity.py`, `tests/unit/test_capture.py`, `tests/contract/test_contracts.py` and 62 tests in `tests/e2e/test_capture.py`, 54 of them on a real browser: a site, a path without query or fragment, a tab, a second and an action. No title and no query reaches one |
-| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 54 of its 62 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's, and a page a tab is sent to by a script is a line as any other: see the known limits |
+| Only what an event holds leaves the record | `tests/unit/test_activity.py`, `tests/unit/test_capture.py`, `tests/contract/test_contracts.py` and 63 tests in `tests/e2e/test_capture.py`, 54 of them on a real browser: a site, a path without query or fragment, a tab, a second and an action. No title and no query reaches one |
+| Only what the browser did is a person's | `tests/e2e/test_capture.py`: 54 of its 63 tests are on a browser Seeress starts. A click, an input or a change that a script in the page made is not recorded, and a page that stops its events at the document does not silence the capture. Two ways a script has of making the browser trust its work are recorded as a person's, and a page a tab is sent to by a script is a line as any other: see the known limits |
 | The steps of a task: a model is told the kinds only, and nothing is remembered | `tests/unit/test_steps.py`, `tests/unit/test_mine.py` and 3 tests on a real browser in `tests/e2e/test_steps.py`: the prompt holds the kinds of the steps and no page or element, a proposal's file holds neither, and a copy-and-paste job between two tabs is found from three days |
 | The capture reaches its browser and nothing else | the egress check's third door: the capture asks no model, and no other machine |
 | No proxy between Seeress and the browser | Each DevTools connection names no proxy: `tests/unit/test_capture.py`, `tests/unit/test_watcher.py`, `tests/unit/test_bodies.py`. Tried on the library: with a proxy named, a loopback address goes to it by default |
@@ -117,8 +121,9 @@ could be the one that keeps client pages away from a cloud model. The same
 `[capture]` is the schedule of the capture: outside it nothing is recorded, and a day of
 the record is deleted once it is more than `keep_days` days before today. `port` is for a
 capture the system starts on macOS, which the system does not let read where Chrome
-publishes its address: the port Chrome listens on, and the capture asks the browser for
-its address there (see "The capture").
+publishes its address, when the browser was started with remote debugging as a flag: the
+port it listens on, and the capture asks the browser for its address there. A Chrome that
+switches remote debugging on in its own settings gives none there (see "The capture").
 
 ## Usage
 
@@ -234,7 +239,8 @@ seeress capture-forget --before 2026-11-01 --yes   # delete every day before tha
 
 With no address, `python -m seeress.capture` reads where Chrome publishes its own for this
 user. Where the system does not let it and the settings name a port, it asks the browser
-its address there instead. So Chrome's remote debugging has to be on, and a second
+its address there instead, which a browser answers when it was started with remote
+debugging as a flag. So Chrome's remote debugging has to be on, and a second
 connection to it may raise Chrome's approval sheet. It takes an address as its argument;
 `--home` names another home, and `--seconds N` stops it after N seconds. It exits 0 when
 it was stopped as it ran, and when it was stopped while it waited behind another
@@ -251,10 +257,17 @@ which process to stop. Stop that capture first, then run `watch-start` again.
 whenever it ends. It answers with what the capture says of itself, and not with "running"
 because the file was loaded. When a step cannot be run at all, it says what is true where
 it stopped: whether anything was changed, which file is in the agent's place, and what is
-loaded at the next sign-in. On one machine (macOS 27.2.1, 2026-12-03) a capture the
-system started was not allowed to read where Chrome publishes its address, where one
-started from a terminal is. It is `refused` then, and `capture-status` names the three
-ways out. The first asks nothing of the system: `port` under `[capture]`, the port Chrome
+loaded at the next sign-in. Since the update of 2026-12-02, on one machine (macOS
+27.2.1), a capture the system started is not allowed to read where Chrome publishes its
+address, where one started from a terminal is. It is `refused` then, and `capture-status`
+names the ways out: three, or two once the port of the settings has given nothing. The
+first is to let the agent's Python in: System Settings, Privacy & Security, Full Disk
+Access. Seen on 2026-12-04: a capture refused for sixteen minutes was connected without a
+restart, the same process, and it recorded: 52 events by 12:58, 6 of them navigations.
+The grant is broad: it lets any script that interpreter runs read the whole disk; the
+capture itself reads nothing else there. The second is to start the capture from a
+terminal, which needs no setting. The third asks nothing of the system, and is for a
+browser started with remote debugging as a flag: `port` under `[capture]`, the port it
 listens on (the first line of the file where it publishes its address). The capture asks
 the browser there for its address, on this machine, through no proxy and following no
 redirect. The whole ask is bounded: at most 4 KiB is read, the status line and the headers
@@ -264,11 +277,11 @@ browser gives of itself, as Chrome gives it: `ws://127.0.0.1`, the port asked in
 and `/devtools/browser/` with an identifier in Chrome's shape (lower-case hex digits,
 8-4-4-4-12), and nothing more. Seen on 2026-12-03: a Chrome 158 that Seeress started gave
 on its port the address its file holds, and the capture, run as a process that was refused
-the file, recorded through it. Not seen yet: a capture the system started on a person's
-own Chrome. The second way is to let the agent's Python in through the system's privacy
-settings. It has not been tried, and the grant is broad: it would let
-any script that interpreter runs read the whole disk. The third is to start the capture
-from a terminal, which needs no setting.
+the file, recorded through it. Not every Chrome gives it: on 2026-12-04 a person's own
+Chrome 158, which switches remote debugging on in its own settings, answered 404 with an
+empty body on that path and on every other that was tried, and the port gave nothing.
+Once the port of the settings has given nothing, `capture-status` leaves it out and names
+the two ways that remain.
 
 While both records exist, the mine reads both and `capture-review` shows both: a line for
 each day of the older logger too, with its events by kind, so that the two can be compared
@@ -332,11 +345,12 @@ uv run ruff check && uv run ruff format --check
 uv run mypy && uv run lint-imports
 ```
 
-Six of the 76 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
+Six of the 77 browser tests run the browser tool, and its library asks `127.0.0.1:9222`,
 then `:9223`, for a browser's version before it reads the address Seeress gave it. On a
 machine where your Chrome has remote debugging on, your Chrome is asked for it (see the
 known limits). Measured on 2026-12-03, each test alone under the recording hook: the
-other 70 ask nothing there. The six are the three in `tests/e2e/test_bodies.py` that
+other 70 ask nothing there. The one added since asks only a port of a server the test
+starts. The six are the three in `tests/e2e/test_bodies.py` that
 call `bodies.ensure`, one in `tests/e2e/test_capture.py` and two in `tests/e2e/test_route.py`.
 
 Four rules, each learned the hard way:
