@@ -1713,7 +1713,10 @@ def test_a_capture_that_is_down_says_since_when_and_why(tmp_path: Path) -> None:
 
 def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: Path) -> None:
     """Refused is a state of its own, and not down: what there is to do about it is not what
-    there is to do about down."""
+    there is to do about down. No port is in the settings, so the port is one of the ways
+    out, and said for the browser it is one for: one started with remote debugging as a
+    flag. What is said of remote debugging tells that browser from another; it is not the
+    hint of down, which asks whether remote debugging is on."""
     said_to_be(
         tmp_path,
         "refused",
@@ -1724,20 +1727,50 @@ def test_a_capture_that_is_refused_says_since_when_why_and_what_to_do(tmp_path: 
     python = os.path.realpath(capture.interpreter())
 
     assert line == (
-        f"Capture is refused since {TS}: The file where Chrome publishes its address could not"
-        " be read (PermissionError). A capture the system starts is not allowed Chrome's"
-        " folder. Three ways out: name the port Chrome listens on in the settings ([capture]"
-        " port), and the browser is asked for its address instead; let its Python in, which has"
-        " not been tried on this machine: System Settings, Privacy & Security, Full Disk"
-        f" Access, add {python}; or start the capture from a terminal."
+        f"Capture is refused since {TS}: The file where Chrome publishes its address could"
+        " not be read (PermissionError). A capture the system starts is not allowed Chrome's"
+        " folder. Three ways out: let its Python in: System Settings, Privacy & Security,"
+        f" Full Disk Access, add {python}; start the capture from a terminal; or, for a"
+        " browser started with remote debugging as a flag, name the port it listens on in the"
+        " settings ([capture] port), and the browser is asked for its address instead (one"
+        " that switches remote debugging on in its own settings gives none there)."
     )
-    assert "remote debugging" not in line
+    assert "Is remote debugging on" not in line and "chrome://inspect" not in line
+
+
+def test_a_refusal_whose_port_gave_no_address_no_longer_offers_the_port(tmp_path: Path) -> None:
+    """The reason is the one the capture writes when a port in the settings was asked and
+    gave nothing. To offer that port again is to send the person back to what has just
+    failed. On 2026-12-04 the founder's own Chrome, with remote debugging on through
+    Chrome's own setting, answered 404 on its port, on the path the capture asks and on every
+    other that was tried, and the advice, which put the port first, sent him to it once more.
+    What is said now is why a port gives nothing, and the two ways that remain."""
+    said_to_be(
+        tmp_path,
+        "refused",
+        "The file where Chrome publishes its address could not be read (PermissionError), and"
+        " the browser gave no address on 127.0.0.1:9222, the port of the settings",
+    )
+
+    line = report(tmp_path)
+    python = os.path.realpath(capture.interpreter())
+
+    assert line == (
+        f"Capture is refused since {TS}: The file where Chrome publishes its address could"
+        " not be read (PermissionError), and the browser gave no address on 127.0.0.1:9222,"
+        " the port of the settings. A capture the system starts is not allowed Chrome's"
+        " folder. No address came on the port of the settings: a browser gives its address on"
+        " a port when it is started with remote debugging as a flag and listens on that port,"
+        " and one that switches it on in its own settings gives none there. Two ways out:"
+        f" let its Python in: System Settings, Privacy & Security, Full Disk Access, add"
+        f" {python}; or start the capture from a terminal."
+    )
 
 
 def test_the_python_a_person_is_to_let_in_is_the_agent_s_and_not_the_reader_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The second way out names a Python for Full Disk Access. It was the one reading the
+    """The first way out names a Python for Full Disk Access. It was the one reading the
     status: right while the reader and the agent ran from one environment, and wrong the
     moment they did not. It is the one the agent runs the capture with, wherever it is read:
     the environment beside the package. That one is made here, so the test says the same
@@ -2806,11 +2839,12 @@ def test_when_macos_refuses_the_file_the_logger_connects_to_nothing_and_says_wha
     )
     assert capture.status(tmp_path, alive=alive_only_this_process) == (
         f"Capture is refused since {said['since']}: {said['reason']}."
-        " A capture the system starts is not allowed Chrome's folder. Three ways out: name the"
-        " port Chrome listens on in the settings ([capture] port), and the browser is asked for"
-        " its address instead; let its Python in, which has not been tried on this machine:"
-        " System Settings, Privacy & Security, Full Disk Access, add"
-        f" {os.path.realpath(capture.interpreter())}; or start the capture from a terminal."
+        " A capture the system starts is not allowed Chrome's folder. Three ways out: let its"
+        " Python in: System Settings, Privacy & Security, Full Disk Access, add"
+        f" {os.path.realpath(capture.interpreter())}; start the capture from a terminal; or, for"
+        " a browser started with remote debugging as a flag, name the port it listens on in the"
+        " settings ([capture] port), and the browser is asked for its address instead (one that"
+        " switches remote debugging on in its own settings gives none there)."
     )
 
 
@@ -2976,6 +3010,38 @@ def test_when_the_browser_gives_no_address_on_the_port_the_capture_is_refused_an
     assert said["reason"] == (
         "The file where Chrome publishes its address could not be read (PermissionError), and"
         " the browser gave no address on 127.0.0.1:9333, the port of the settings"
+    )
+
+
+def test_the_advice_that_leaves_the_port_out_is_given_to_the_reason_the_capture_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader knows that the port gave nothing only from the reason on the file, which
+    the writer of this same module wrote. Run as the logger runs, the reason on the file is
+    the writer's own and not one made for the test: should the two drift apart, the advice
+    would offer the port again, and this fails."""
+
+    def connect(address: str | None, **options: object) -> Standing:
+        raise AssertionError("nothing must be connected to")
+
+    monkeypatch.setattr(capture, "connect", connect)
+    monkeypatch.setattr(config, "chrome_address", refused_file())
+    address_on, _ = asked_the_port(None)
+    monkeypatch.setattr(config, "address_on", address_on)
+    (tmp_path / "config.toml").write_text(PORT_IN_THE_SETTINGS)
+
+    assert capture.run(home=tmp_path, stop=Clock(stop_after_waits=1)) == 1
+
+    said = capture._report(tmp_path)
+    assert said is not None and said["state"] == "refused"
+    assert capture.status(tmp_path, alive=alive_only_this_process) == (
+        f"Capture is refused since {said['since']}: {said['reason']}."
+        " A capture the system starts is not allowed Chrome's folder. No address came on the"
+        " port of the settings: a browser gives its address on a port when it is started with"
+        " remote debugging as a flag and listens on that port, and one that switches it on in"
+        " its own settings gives none there. Two ways out: let its Python in: System"
+        f" Settings, Privacy & Security, Full Disk Access, add"
+        f" {os.path.realpath(capture.interpreter())}; or start the capture from a terminal."
     )
 
 

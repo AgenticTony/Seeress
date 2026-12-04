@@ -1253,16 +1253,34 @@ def _line(
                 f" It tries again every {RETRY_SECONDS:g} seconds."
             )
         if state == "refused":
-            # The second way has not been tried on this machine at the time of writing, and
-            # the first under the system's own starter. They are said as they are: a fix
+            # Both were tried on the founder's machine on 2026-12-04. His own Chrome, remote
+            # debugging on through Chrome's own setting, answered 404 on its port: no address.
+            # And with Full Disk Access for the Python of the capture, the capture refused
+            # since 11:49 was connected at 12:05, the same process. So the port is said for
+            # the browser it is a way for, and no more once it has given nothing: a fix
             # promised and not kept costs more than one named.
-            return (
+            folder = (
                 f"Capture is refused since {since}: {reason}. A capture the system starts is"
-                " not allowed Chrome's folder. Three ways out: name the port Chrome listens"
-                " on in the settings ([capture] port), and the browser is asked for its"
-                " address instead; let its Python in, which has not been tried on this"
-                " machine: System Settings, Privacy & Security, Full Disk Access, add"
-                f" {os.path.realpath(interpreter())}; or start the capture from a terminal."
+                " not allowed Chrome's folder."
+            )
+            let_in = (
+                "let its Python in: System Settings, Privacy & Security, Full Disk Access,"
+                f" add {os.path.realpath(interpreter())}"
+            )
+            if _the_port_gave_nothing(reason):
+                return (
+                    f"{folder} No address came on the port of the settings: a browser gives its"
+                    " address on a port when it is started with remote debugging as a flag and"
+                    " listens on that port, and one that switches it on in its own settings"
+                    " gives none there. Two ways out: "
+                    f"{let_in}; or start the capture from a terminal."
+                )
+            return (
+                f"{folder} Three ways out: {let_in}; start the capture from a terminal; or, for"
+                " a browser started with remote debugging as a flag, name the port it listens on"
+                " in the settings ([capture] port), and the browser is asked for its address"
+                " instead (one that switches remote debugging on in its own settings gives none"
+                " there)."
             )
     last = f"It last reported {state} at {since}"
     if reason is not None:
@@ -1864,9 +1882,13 @@ def run(
     debugging is off, the capture is down and nothing is connected to. When the system will
     not let this process read that file, as macOS does not let one it started, the capture
     is refused: a state of its own, because what there is to do about it is not the same.
-    Unless the settings name the port Chrome listens on ([capture] port): the browser is
-    asked its address there instead, which asks nothing of the system, and the capture
-    goes on.
+    Unless the settings name the port Chrome listens on ([capture] port): a browser started
+    with remote debugging as a flag is asked its address there instead, which asks nothing of
+    the system, and the capture goes on. One that switches remote debugging on in its own
+    settings is not such a browser: it answered 404 on its port, on /json/version and on every
+    other path tried (seen on 2026-12-04 on the founder's own Chrome 158), and the capture
+    stays refused: what lets it read the file is Full Disk Access for the Python that runs
+    it, or a capture started from a terminal.
     The schedule and the days kept come from the settings under home, which is the Seeress
     home when none is given.
 
@@ -1895,6 +1917,14 @@ def run(
         return _record(address, home=home, settings=settings, stop=stop, ended=ended)
 
 
+# What the reason of a refusal says when a port in the settings was asked and gave no address.
+# _refused_reason writes it and _the_port_gave_nothing reads it back: one phrase, so that the
+# advice can leave out a way out that has just been tried. What comes after the number (the port
+# itself, and ", the port of the settings") is not matched: a capture on the code of 2026-12-03
+# writes this phrase too, and its reason is known all the same.
+PORT_GAVE_NOTHING = ", and the browser gave no address on 127.0.0.1:"
+
+
 def _refused_reason(refused: OSError, port: int | None) -> str:
     """Why the browser's address is not known: the file could not be read, and, when the
     settings name a port, that the browser gave no address there either."""
@@ -1902,8 +1932,14 @@ def _refused_reason(refused: OSError, port: int | None) -> str:
         f"The file where Chrome publishes its address could not be read ({type(refused).__name__})"
     )
     if port is not None:
-        said += f", and the browser gave no address on 127.0.0.1:{port}, the port of the settings"
+        said += f"{PORT_GAVE_NOTHING}{port}, the port of the settings"
     return said
+
+
+def _the_port_gave_nothing(reason: object) -> bool:
+    """Whether a refusal's reason says that a port in the settings was asked and gave no
+    address: written by _refused_reason, and by nothing else."""
+    return isinstance(reason, str) and PORT_GAVE_NOTHING in reason
 
 
 def _record(
@@ -1939,9 +1975,13 @@ def _record(
                 # remote debugging: which was not what was wrong.
                 #
                 # A port in the settings is the way out that asks nothing of the system's
-                # privacy settings: the browser gives its address to any process of this
-                # machine that asks on it (config.address_on). The other way lets the
-                # interpreter into Chrome's folder, and with it every script it runs.
+                # privacy settings: a browser started with remote debugging as a flag gives
+                # its address to any process of this machine that asks on it
+                # (config.address_on). One that switches remote debugging on in its own
+                # settings does not: it answered 404 on every path tried (seen on 2026-12-04
+                # on the founder's own Chrome 158), and the capture stays refused. The other
+                # way lets the interpreter into Chrome's folder, and with it every script it
+                # runs.
                 port = settings.capture.port
                 where = None if port is None else config.address_on(port)
                 if where is None:

@@ -1661,7 +1661,9 @@ def test_the_browser_gives_on_its_port_the_address_it_publishes_in_its_file(
     """The other way to the browser for a capture the system started, which macOS does
     not let read the file: asked on the port it listens on, over loopback, the browser
     gives the same address. Seen on 2026-12-03 on Chrome 158, the version of the one on
-    the founder's machine; not under the system's own starter, which is his to try."""
+    the founder's machine. For a browser started with a flag, as this one is (bodies.launch
+    gives it the port as a flag). The founder's own, which switches remote debugging on in
+    its settings, gave none there on 2026-12-04: it answered 404 on that port."""
     _, published = browser
 
     port = urlsplit(published).port
@@ -1803,6 +1805,39 @@ def test_an_answer_that_sends_the_ask_of_the_port_elsewhere_is_not_followed() ->
             thread.join(timeout=5)
 
     assert asked == ["the port"]
+
+
+def test_a_404_on_the_port_as_a_browser_switched_on_in_its_settings_gives_is_no_address() -> None:
+    """The whole way, on a server of this machine that answers as the founder's own Chrome
+    answered on 2026-12-04 (Chrome 158, remote debugging on through Chrome's own setting and
+    not by a flag): 404 to every path, with an empty body. The port is asked once, on the one
+    path, and there is no address. A browser started with a flag gives its address there, as
+    the test above holds. No browser is started."""
+    asked: list[str] = []
+
+    class NotFound(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), NotFound)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert config.address_on(port) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert asked == ["/json/version"]
 
 
 def test_an_answer_whose_headers_pass_the_bound_is_read_to_the_bound_and_no_further(

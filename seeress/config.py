@@ -21,7 +21,8 @@ Settings that differ per machine live in SEERESS_HOME/config.toml (by default
     from = "08:00"                                 # 08:00 when left out
     to = "18:00"                                   # 18:00 when left out
     keep_days = 30                                 # 30 when left out
-    port = 9222                                    # the port Chrome listens on, for a
+    port = 9222                                    # the port a browser started with remote
+                                                   # debugging as a flag listens on, for a
                                                    # capture the system starts (macOS)
 
 A file Seeress cannot understand raises ConfigError. It is never skipped: an ignored
@@ -201,12 +202,12 @@ def chrome_address() -> str:
 
 
 # The address a browser gives of itself on its port, as Chrome gives it (seen on 2026-12-03,
-# on a Chrome 158 that Seeress started): the loopback address by number, the port in decimal,
-# and the path of a browser with its number. Nothing else is taken. A name, or another
-# address of this machine, may be another listener than the one that answered; a path that
-# ends as a tab's is another endpoint; and a query, a fragment or a user would be carried
-# into the reason the connection was refused, which is logged. The capture asks by number, and
-# is answered by it.
+# on a Chrome 158 that Seeress started with a flag): the loopback address by number, the
+# port in decimal, and the path of a browser with its number. Nothing else is taken. A name,
+# or another address of this machine, may be another listener than the one that answered; a
+# path that ends as a tab's is another endpoint; and a query, a fragment or a user would be
+# carried into the reason the connection was refused, which is logged. The capture asks by
+# number, and is answered by it.
 BROWSER_ON_PORT = re.compile(
     r"ws://127\.0\.0\.1:(\d{1,5})/devtools/browser/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 )
@@ -215,12 +216,15 @@ BROWSER_ON_PORT = re.compile(
 def address_on(port: int, *, ask: Callable[[str], str] | None = None) -> str | None:
     """The address the browser gives of itself on a port of this machine, or None.
 
-    Chrome answers any process of this machine that asks its DevTools port for
-    /json/version, and the answer holds the address the file holds (seen on 2026-12-03 on
-    a Chrome 158 that Seeress started). So a capture the system started, which macOS does
-    not let read that file, finds the browser still when the settings name the port. The
-    port is asked only from the file's refusal: the file is Chrome's word about this
-    user's own browser, where a port is a number in a settings file.
+    A Chrome started with remote debugging as a flag answers any process of this machine that
+    asks its DevTools port for /json/version, and the answer holds the address the file holds
+    (seen on 2026-12-03 on a Chrome 158 that Seeress started that way). So a capture the
+    system started, which macOS does not let read that file, finds such a browser still when
+    the settings name the port. A Chrome that switches remote debugging on in its own setting
+    is not such a browser: it answered 404 on that path and on every other tried (seen on
+    2026-12-04 on the founder's own Chrome 158), and there is no address. The port is asked
+    only from the file's refusal: the file is Chrome's word about this user's own browser,
+    where a port is a number in a settings file.
 
     This machine alone is asked, through no proxy, and no answer sends the ask elsewhere. The
     answer is used only when it is the address a browser gives of itself, as Chrome gives it

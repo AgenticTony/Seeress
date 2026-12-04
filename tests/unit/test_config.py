@@ -4,6 +4,7 @@ A settings file Seeress cannot understand is an error, never a silent fallback: 
 ignored setting could be the one that keeps client pages away from a cloud model.
 """
 
+import email.message
 import errno
 import http.client
 import io
@@ -452,13 +453,26 @@ def test_what_is_not_a_browser_s_address_on_this_machine_and_port_is_no_address(
         pytest.param(http.client.BadStatusLine("garbage"), id="no HTTP in it"),
         pytest.param(TimeoutError("timed out"), id="too slow"),
         pytest.param(ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"), id="closed"),
+        pytest.param(
+            urllib.error.HTTPError(
+                "http://127.0.0.1:9333/json/version",
+                404,
+                "Not Found",
+                email.message.Message(),
+                None,
+            ),
+            id="a 404",
+        ),
     ],
 )
 def test_when_the_port_does_not_answer_as_a_browser_does_there_is_no_address(
     error: Exception,
 ) -> None:
     """Chrome may be on another port, or not running, or something else may listen there. The
-    capture goes on, and is refused as it was."""
+    capture goes on, and is refused as it was. A 404 is what a Chrome that switches remote
+    debugging on in its own settings answered on 2026-12-04. No status line is sent here: the
+    error is raised as the library raises it. The browser suite sends a real one
+    (tests/e2e/test_capture.py), and is not in the default run."""
 
     def ask(url: str) -> str:
         raise error

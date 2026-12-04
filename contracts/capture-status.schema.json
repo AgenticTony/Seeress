@@ -17,7 +17,7 @@
     },
     "reason": {
       "type": ["string", "null"],
-      "description": "Why the capture is down, why it is refused, or why it failed. Nothing when it is none of the three"
+      "description": "Why the capture is down, why it is refused, or why it failed. Nothing when it is none of the three. Of a refusal, the advice the command gives reads one phrase: that the browser gave no address on the port of the settings, which _refused_reason in seeress/capture.py writes after the file could not be read. From that phrase the advice leaves the port out, as one that has just been tried"
     },
     "since": {
       "type": "string",
